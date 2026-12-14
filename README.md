@@ -1,4 +1,4 @@
-# Clean Cooking Fiscal Incentives Simulator — Uganda, v11
+# Clean Cooking Fiscal Incentives Simulator — Uganda, v12
 
 ## Run locally
 
@@ -9,7 +9,13 @@ streamlit run app.py
 
 Deploy to Streamlit Community Cloud by committing `app.py`, `model.py`, and `requirements.txt` to your repository, and choosing `app.py` as the entry point.
 
-## New in v11
+## New in v12
+
+- Renamed the imported stove/component input to **Imported stoves/part costs - CIF value (UGX/stove)** in the app (stored in USD internally, as before).
+- Replaced the absolute shipping and distribution cost with **Shipping and distribution (% of landed cost)**, editable independently by technology and stage. Landed cost = CIF + customs duty + infrastructure levy + import declaration fee, excluding recoverable import VAT and advance withholding. Shipping is calculated separately under each tax profile, including baseline and duty sensitivity cases. The results table shows net landed cost and calculated shipping per stove.
+- Converted the former shipping defaults into percentages using default early/mid-stage net landed cost (110% of CIF), rounded to two decimals; these preserve approximately the previous shipping costs under those tax assumptions. Removed the other expenses input and its cost contribution entirely, without reallocating it to another cost. Default retail prices and fiscal amounts therefore change.
+
+## Retained from v11
 
 - Combined direct and other workers into one Total workers (per firm) input for each technology and stage. Default headcounts are the sum of the previous two categories; wage, PAYE and fiscal calculations are unchanged at default settings.
 
@@ -23,7 +29,7 @@ Deploy to Streamlit Community Cloud by committing `app.py`, `model.py`, and `req
 - Four workflow tabs: Market assumptions, Tax incentives, Company dynamics and Results. Tax and company inputs are grouped by stage; the introduction provides a step-by-step guide. Every editable variable has a dedicated help tooltip.
 - Tax bands, VAT, levy switches, CIT, effective PAYE, stage durations and chart choices use dropdowns. Numeric fields are used for costs, wages, sales, workers, firm counts, gross profit margin, exchange rate and start year to permit precise entry. No sliders remain.
 - Effective PAYE presets (0%, 12.5%, 25%) are explicitly labelled in the dropdown; all prior half-percentage-point options remain available.
-- Underlying model equations and defaults are unchanged. Results and fiscal recovery year are now technology-specific; the earlier 2036 recovery date was for the combined five-technology scenario, not necessarily an individual technology. The model API still supports all-technology calculations by default.
+- At v9, underlying model equations and defaults were unchanged. Results and fiscal recovery year are now technology-specific; the earlier 2036 recovery date was for the combined five-technology scenario, not necessarily an individual technology. The model API still supports all-technology calculations by default.
 
 ## Retained from v8
 
@@ -52,7 +58,7 @@ The supplied chart is the basis for the import-cost demonstration, not an indepe
 | 25% | 150.45% |
 | 35% | 162.25% |
 
-The retail price includes distribution, other costs, fixed costs, wage bill, non-VAT border charges, the target gross profit margin and output VAT. Import VAT is assumed fully recoverable, so it is not added to the company cost and then charged a second time. A 0% VAT setting removes both import and output VAT; it does not represent exemption with nonrecoverable input VAT. The same assumptions apply to imported parts in the mid-stage. No special refund timing or other input VAT credits are modelled.
+The retail price includes CIF, non-VAT border charges, distribution calculated on the net landed cost, fixed costs, wage bill, the target gross profit margin and output VAT. Import VAT is assumed fully recoverable, so it is not added to the company cost and then charged a second time. A 0% VAT setting removes both import and output VAT; it does not represent exemption with nonrecoverable input VAT. The same assumptions apply to imported parts in the mid-stage. No special refund timing or other input VAT credits are modelled.
 
 Fiscal relief = baseline border charges and gross output VAT minus scenario border charges and gross output VAT, calculated with the same company inputs and volumes. This signed difference permits higher tax rates to offset reductions. Output VAT represents the total VAT across the modelled import/retail chain, not VAT added to import VAT. The fiscal contribution indicator remains CIT + PAYE minus illustrative tax relief. This is not a causal incremental-revenue comparison against a different no-incentive economy. No additional sales or workers are inferred from policy changes. With the updated default assumptions, the illustrative cumulative balance crosses zero in 2036 rather than the original 2035.
 
@@ -60,7 +66,7 @@ PAYE is an effective rate on the total wage bill, not a statutory tax-bracket ca
 
 ## Model scope and verification
 
-Original app is a simplified interpretation of `260826_Economic_Incentives_Final model_V2.xlsm` (not included), covering Ethanol, LPG, Electricity, Biogas and Biomass. Original company, wage, CIT and industry defaults are retained; the exchange rate is updated to 4,330 UGX/USD. Baseline duty remains 10%, early-stage duty 10% with other taxes off, mid-stage duty 10% with 9% VAT. The new import declaration fee defaults to 1% in baseline and zero in the incentive stages. The original demonstration assumes increased sales and staffing in the mid-stage; these are user-editable scenario assumptions.
+Original app is a simplified interpretation of `260826_Economic_Incentives_Final model_V2.xlsm` (not included), covering Ethanol, LPG, Electricity, Biogas and Biomass. Company defaults have been revised as described above; wage, CIT and industry defaults are retained; the exchange rate is updated to 4,330 UGX/USD. Baseline duty remains 10%, early-stage duty 10% with other taxes off, mid-stage duty 10% with 9% VAT. The new import declaration fee defaults to 1% in baseline and zero in the incentive stages. The original demonstration assumes increased sales and staffing in the mid-stage; these are user-editable scenario assumptions.
 
 Before official policy use, verify tariff classifications, actual levy bases, VAT exemption/zero-rating and credits, withholding, statutory PAYE, CIT deductions and the source workbook. The revised model has automated tests in `tests/test_model.py`.
 

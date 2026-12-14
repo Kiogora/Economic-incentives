@@ -9,8 +9,8 @@ import pandas as pd
 TECHS = ('Ethanol', 'LPG', 'Electricity', 'Biogas', 'Biomass')
 TAX_NAMES = ('Import duty (%)', 'VAT (%)', 'Infrastructure levy (%)', 'Withholding tax (%)', 'Import declaration fee (%)')
 DUTY_OPTIONS = (0, 10, 25, 35)
-COMPANY_NAMES = ('Imported stove / parts cost (USD/stove)', 'Shipping and distribution (USD/stove)',
-                 'Other expenses (USD/stove)', 'Annual fixed costs (USD/firm)',
+COMPANY_NAMES = ('Imported stoves/part costs - CIF value (USD/stove)', 'Shipping and distribution (% of landed cost)',
+                 'Annual fixed costs (USD/firm)',
                  'Annual stove sales (stoves/firm)', 'Total workers (per firm)', 'Gross profit margin (%)',
                  'Average wages per worker (UGX/year)', 'Effective PAYE (%)')
 INDUSTRY_NAMES = ('Number of firms - early stage', 'Number of firms - mid-stage',
@@ -31,23 +31,23 @@ def defaults():
     # Without a reduction in continuing VAT relief, expanding sales alone can deepen
     # the fiscal shortfall. This is an editable scenario choice, not a workbook fact.
     mid[TAX_NAMES[1]]=[9]*5
+    # Convert legacy shipping amounts to shares of default landed cost, excluding VAT.
     early_co = {
         COMPANY_NAMES[0]:[20,40,45,2035,10],
-        COMPANY_NAMES[1]:[2,3,4,75,1],
-        COMPANY_NAMES[2]:[2,3,4,100,1],
-        COMPANY_NAMES[3]:[100000,50000,50000,200000,100000],
-        COMPANY_NAMES[4]:[10000,10000,10000,1000,50000],
-        COMPANY_NAMES[5]:[30]*5,
-        COMPANY_NAMES[6]:[40]*5,
-        COMPANY_NAMES[7]:[3120000]*5,
-        COMPANY_NAMES[8]:[25]*5,
+        COMPANY_NAMES[1]:[round(100*shipping/(cif*1.10),2) for shipping,cif in zip([2,3,4,75,1],[20,40,45,2035,10])],
+        COMPANY_NAMES[2]:[100000,50000,50000,200000,100000],
+        COMPANY_NAMES[3]:[10000,10000,10000,1000,50000],
+        COMPANY_NAMES[4]:[30]*5,
+        COMPANY_NAMES[5]:[40]*5,
+        COMPANY_NAMES[6]:[3120000]*5,
+        COMPANY_NAMES[7]:[25]*5,
     }
     mid_co = {k:v.copy() for k,v in early_co.items()}
-    mid_co[COMPANY_NAMES[3]]=[200000,100000,500000,1000000,100000]
-    mid_co[COMPANY_NAMES[4]]=[12000,30000,15000,800,40000]
+    mid_co[COMPANY_NAMES[2]]=[200000,100000,500000,1000000,100000]
+    mid_co[COMPANY_NAMES[3]]=[12000,30000,15000,800,40000]
     # Demonstration recovery drivers: double mid-stage stove sales and workforce.
-    mid_co[COMPANY_NAMES[4]]=[v*2 for v in mid_co[COMPANY_NAMES[4]]]
-    mid_co[COMPANY_NAMES[5]]=[100,500,250,100,2000]
+    mid_co[COMPANY_NAMES[3]]=[v*2 for v in mid_co[COMPANY_NAMES[3]]]
+    mid_co[COMPANY_NAMES[4]]=[100,500,250,100,2000]
     industry={INDUSTRY_NAMES[0]:[10,10,3,5,20], INDUSTRY_NAMES[1]:[10,10,3,5,20],
               INDUSTRY_NAMES[2]:[7]*5,INDUSTRY_NAMES[3]:[3]*5}
     return dict(tax_baseline=frame(baseline),tax_early=frame(early),tax_mid=frame(mid),
@@ -74,9 +74,9 @@ def validate(tables, settings):
         if not tables[phase].loc[TAX_NAMES[0]].isin(DUTY_OPTIONS).all():
             raise ValueError('Import duty must be 0%, 10%, 25% or 35%.')
     for phase in ('company_early','company_mid'):
-        if (tables[phase].loc[COMPANY_NAMES[6]]>=95).any():
+        if (tables[phase].loc[COMPANY_NAMES[5]]>=95).any():
             raise ValueError('Gross profit margin must be below 95%.')
-        if (tables[phase].loc[COMPANY_NAMES[8]]>25).any():
+        if (tables[phase].loc[COMPANY_NAMES[7]]>25).any():
             raise ValueError('Effective PAYE must be between 0% and 25%.')
     if (tables['industry'].loc[list(INDUSTRY_NAMES[2:])]>40).any().any():
         raise ValueError('Stage duration cannot exceed 40 years.')
@@ -106,29 +106,30 @@ def calculate_company(co, tax, baseline_tax, firms, settings):
     with irrecoverable input VAT. Withholding remains a separate cash-flow item.
     """
     fx=settings.fx
-    units=float(co[COMPANY_NAMES[4]])*firms
+    units=float(co[COMPANY_NAMES[3]])*firms
     cif=units*float(co[COMPANY_NAMES[0]])*fx
-    shipping=units*float(co[COMPANY_NAMES[1]])*fx
-    other=units*float(co[COMPANY_NAMES[2]])*fx
-    fixed=firms*float(co[COMPANY_NAMES[3]])*fx
-    workers=firms*float(co[COMPANY_NAMES[5]])
-    average_wage=float(co[COMPANY_NAMES[7]])
-    paye_pct=float(co[COMPANY_NAMES[8]])
+    shipping_pct=float(co[COMPANY_NAMES[1]])/100
+    fixed=firms*float(co[COMPANY_NAMES[2]])*fx
+    workers=firms*float(co[COMPANY_NAMES[4]])
+    average_wage=float(co[COMPANY_NAMES[6]])
+    paye_pct=float(co[COMPANY_NAMES[7]])
     wages=workers*average_wage
-    operating=shipping+other+fixed+wages
-    margin=float(co[COMPANY_NAMES[6]])/100
+    operating=fixed+wages
+    margin=float(co[COMPANY_NAMES[5]])/100
 
     def price_case(rates):
         imp=import_breakdown(cif,rates)
         border_nonvat=sum(imp[k] for k in ('Customs duty','Infrastructure levy','Import declaration fee'))
         import_vat=imp['VAT on product value']+imp['VAT on duties and levies']
-        cost=cif+operating+border_nonvat
+        landed=cif+border_nonvat
+        shipping=landed*shipping_pct
+        cost=landed+shipping+operating
         sales=cost/(1-margin) if units else 0
         output_vat=sales*float(rates[TAX_NAMES[1]])/100
-        return imp,border_nonvat,import_vat,cost,sales,output_vat
+        return imp,border_nonvat,import_vat,cost,sales,output_vat,landed,shipping
 
-    imp,border_nonvat,import_vat,total_cost,sales,vat=price_case(tax)
-    _,base_border,_,_,base_sales,base_vat=price_case(baseline_tax)
+    imp,border_nonvat,import_vat,total_cost,sales,vat,landed,shipping=price_case(tax)
+    _,base_border,_,_,base_sales,base_vat,_,_=price_case(baseline_tax)
     profit=max(sales-total_cost,0)
     cit=profit*settings.cit_pct/100
     paye=wages*paye_pct/100
@@ -143,6 +144,8 @@ def calculate_company(co, tax, baseline_tax, firms, settings):
         'Selling price before VAT (UGX)':per_unit(sales),
         'Baseline selling price per stove (UGX)':per_unit(base_sales+base_vat),
         'Price change vs baseline (UGX/stove)':per_unit(sales+vat-base_sales-base_vat),
+        'Landed cost excl. recoverable VAT (UGX/stove)':per_unit(landed),
+        'Shipping and distribution (UGX/stove)':per_unit(shipping),
         'Import cost incl. taxes (UGX/stove)':per_unit(sum(imp.values())),
         'Profit before CIT (UGX)':profit,'CIT (UGX)':cit,'PAYE (UGX)':paye,
         'Import duty (UGX)':imp['Customs duty'],'Infrastructure levy (UGX)':imp['Infrastructure levy'],

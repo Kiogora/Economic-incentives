@@ -18,7 +18,7 @@ with st.expander('User guide — how to use this simulator',expanded=True):
     st.markdown("""1. **Select a technology** below. All inputs, prices, charts and fiscal results will refer only to that technology. Switch technologies at any time; your edits are retained for this session.
 2. **Market assumptions:** enter the number of firms and duration of each stage. In the sidebar, adjust the exchange rate, corporate income tax (CIT) and start year if needed.
 3. **Tax incentives:** set a baseline (reference tax regime), then choose the early- and mid-stage duties, VAT and levies. The baseline is used to calculate price differences and illustrative tax relief at the same level of activity.
-4. **Company dynamics:** enter annual sales, costs, employment, average annual wages and effective PAYE for a representative firm in each stage. The model assumes all firms within that technology and stage have these characteristics.
+4. **Company dynamics:** enter CIF costs, shipping and distribution as a share of landed cost, fixed costs, annual sales, employment, average annual wages and effective PAYE for a representative firm in each stage. The model assumes all firms within that technology and stage have these characteristics.
 5. **Results:** review the per-stove retail price, duty sensitivity, annual tax receipts and cumulative fiscal contribution. Charts recalculate automatically as inputs change.
 
 Hover over or tap the **?** beside an input label for its definition, unit and role in the model. Use **Reset all inputs** to restore demonstration defaults for all five technologies.
@@ -46,15 +46,14 @@ HELP={
     TAX_NAMES[2]:'Infrastructure levy on CIF. Select 1.5% to include it or 0% to remove it; it also enters the import VAT base.',
     TAX_NAMES[3]:'Legacy 6% withholding tax on CIF, shown separately as an advance tax/cash-flow item. It is not added to stove price or fiscal contribution.',
     TAX_NAMES[4]:'Import declaration fee on CIF. Select 1% to include it or 0% to remove it; it also enters the import VAT base.',
-    COMPANY_NAMES[0]:'Imported stove or imported component cost per finished stove, treated as CIF for border tax calculations. Enter UGX; internally stored in USD using the exchange rate.',
-    COMPANY_NAMES[1]:'Additional shipping and distribution cost per stove outside the modelled CIF value. Enter UGX; avoid counting costs already included in CIF.',
-    COMPANY_NAMES[2]:'Other variable expenses per stove, excluding separately entered wages, fixed costs, shipping and import charges. Enter UGX.',
-    COMPANY_NAMES[3]:'Annual fixed operating costs of one representative firm, excluding wages and per-stove costs entered separately. Enter UGX per firm per year.',
-    COMPANY_NAMES[4]:'Number of finished stoves sold by one firm each year. Used to calculate revenue and spread annual fixed costs and wages across stoves. No demand response is inferred.',
-    COMPANY_NAMES[5]:'Combined number of direct and indirect workers per representative firm. Count each worker once; all are included in the modelled wage bill.',
-    COMPANY_NAMES[6]:'Target profit as a percentage of sales revenue before VAT. Price before VAT = modelled total cost ÷ (1 − margin). The cost base includes wages and fixed costs, broader than conventional accounting gross profit.',
-    COMPANY_NAMES[7]:'Average annual gross wage per worker (UGX/year), before PAYE. Applies to all workers in this stage; total wage bill = workers × average wage.',
-    COMPANY_NAMES[8]:'Effective PAYE is the fraction of the total gross wage bill paid to government as employee income tax. Assuming formal wages are taxed at 25% and informal wages at 0%, 0% means fully informal, 12.5% means half the wage bill is formal, and 25% means fully formal. It is not a statutory PAYE bracket.',
+    COMPANY_NAMES[0]:'Imported stove or imported component cost per finished stove, including cost, insurance and freight to the import point (CIF), before border taxes. Enter UGX; internally stored in USD using the exchange rate.',
+    COMPANY_NAMES[1]:'Post-import shipping and distribution as a percentage of landed cost (CIF + customs duty + infrastructure levy + import declaration fee, excluding recoverable VAT and advance withholding tax). Recalculates for every tax scenario. Do not include freight already in CIF.',
+    COMPANY_NAMES[2]:'Annual fixed operating costs of one representative firm, excluding wages and per-stove costs entered separately. Enter UGX per firm per year.',
+    COMPANY_NAMES[3]:'Number of finished stoves sold by one firm each year. Used to calculate revenue and spread annual fixed costs and wages across stoves. No demand response is inferred.',
+    COMPANY_NAMES[4]:'Combined number of direct and indirect workers per representative firm. Count each worker once; all are included in the modelled wage bill.',
+    COMPANY_NAMES[5]:'Target profit as a percentage of sales revenue before VAT. Price before VAT = modelled total cost ÷ (1 − margin). The cost base includes wages and fixed costs, broader than conventional accounting gross profit.',
+    COMPANY_NAMES[6]:'Average annual gross wage per worker (UGX/year), before PAYE. Applies to all workers in this stage; total wage bill = workers × average wage.',
+    COMPANY_NAMES[7]:'Effective PAYE is the fraction of the total gross wage bill paid to government as employee income tax. Assuming formal wages are taxed at 25% and informal wages at 0%, 0% means fully informal, 12.5% means half the wage bill is formal, and 25% means fully formal. It is not a statutory PAYE bracket.',
 }
 
 def percent_label(v): return f'{v:g}%'
@@ -73,14 +72,16 @@ def edit_input(key,row,host):
     elif row==TAX_NAMES[2]: options=[0.,1.5]
     elif row==TAX_NAMES[3]: options=[0.,6.]
     elif row==TAX_NAMES[4]: options=[0.,1.]
-    elif row==COMPANY_NAMES[8]: options=[i/2 for i in range(51)];fmt=paye_label
+    elif row==COMPANY_NAMES[7]: options=[i/2 for i in range(51)];fmt=paye_label
     elif row in INDUSTRY_NAMES[2:]: options=list(range(41));fmt=lambda x:f'{x} year'+('' if x==1 else 's')
     if options is not None:
         if raw not in options: options=sorted(set(options+[raw]))
         new=host.selectbox(label,options,index=options.index(raw),format_func=fmt,key=widget_key,help=HELP[row])
-    elif row==COMPANY_NAMES[6]:
+    elif row==COMPANY_NAMES[1]:
+        new=host.number_input(label,min_value=0.,value=raw,step=.5,key=widget_key,help=HELP[row],format='%.2f')
+    elif row==COMPANY_NAMES[5]:
         new=host.number_input(label,min_value=0.,max_value=94.,value=raw,step=.5,key=widget_key,help=HELP[row])
-    elif row in (*INDUSTRY_NAMES[:2],*COMPANY_NAMES[4:6]):
+    elif row in (*INDUSTRY_NAMES[:2],*COMPANY_NAMES[3:5]):
         new=host.number_input(label,min_value=0,value=int(raw),step=1,key=widget_key,help=HELP[row])
     else:
         new=host.number_input(label,min_value=0.,value=raw*fx if isusd else raw,step=100. if isusd else 120000.,key=widget_key,help=HELP[row],format='%.2f' if isusd else '%.0f')
@@ -128,11 +129,11 @@ For a UGX 312 million annual wage bill, 12.5% effective PAYE yields UGX 39 milli
     for tab,key in zip(st.tabs(['Early stage','Mid-stage']),['company_early','company_mid']):
         with tab:
             st.markdown('**Unit and operating costs**')
-            edit_grid(key,COMPANY_NAMES[:4])
+            edit_grid(key,COMPANY_NAMES[:3])
             st.markdown('**Sales and employment**')
-            edit_grid(key,COMPANY_NAMES[4:6])
+            edit_grid(key,COMPANY_NAMES[3:5])
             st.markdown('**Wages and profitability**')
-            edit_grid(key,[COMPANY_NAMES[7],COMPANY_NAMES[8],COMPANY_NAMES[6]])
+            edit_grid(key,[COMPANY_NAMES[6],COMPANY_NAMES[7],COMPANY_NAMES[5]])
 
 with results_tab:
     st.subheader(f'{technology} | Results')
@@ -140,6 +141,8 @@ with results_tab:
     st.markdown('**Representative firm: early and mid-stage comparison**')
     output_rows = {
         'Import cost incl. taxes (UGX/stove)': 'Import cost incl. taxes (UGX/stove)',
+        'Landed cost excl. recoverable VAT (UGX/stove)': 'Landed cost excl. recoverable VAT (UGX/stove)',
+        'Shipping and distribution (UGX/stove)': 'Shipping and distribution (UGX/stove)',
         'Retail price before VAT (UGX/stove)': 'Selling price before VAT (UGX)',
         'Final retail price incl. VAT (UGX/stove)': 'Selling price per stove (UGX)',
         'Baseline retail price (UGX/stove)': 'Baseline selling price per stove (UGX)',
@@ -156,7 +159,7 @@ with results_tab:
         vals=calculate_company(st.session_state.tables[key][technology],st.session_state.tables[tax_key][technology],st.session_state.tables['tax_baseline'][technology],1,settings)
         out[stage]={label:vals[source] for label,source in output_rows.items()}
     st.dataframe(pd.DataFrame(out).style.format('{:,.0f}'),use_container_width=True)
-    st.caption('Per representative firm, per year. Retail price includes output VAT; import VAT is assumed recoverable. Baseline uses the same company assumptions, changing only taxes.')
+    st.caption('Per representative firm, per year. Retail price includes output VAT; import VAT is assumed recoverable. Distribution is calculated on landed cost excluding recoverable VAT. Baseline uses the same company assumptions, changing only taxes.')
 
     st.subheader('Stove price sensitivity to import duty')
     st.caption('Compare all four duty bands while holding the selected stage’s other tax rates and company assumptions constant. Changes to the tax tables above also update the fiscal model below.')
