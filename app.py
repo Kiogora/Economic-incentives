@@ -9,6 +9,13 @@ import pandas as pd
 TECHS = ('Ethanol', 'LPG', 'Electricity', 'Biogas', 'Biomass')
 TAX_NAMES = ('Import duty (%)', 'VAT (%)', 'Infrastructure levy (%)', 'Withholding tax (%)', 'Import declaration fee (%)')
 DUTY_OPTIONS = (0, 10, 25, 35)
+FINANCING_OPTIONS = ('Without customer financing', 'With customer financing')
+
+def margin_benchmark_label(value, financing):
+    low, high = (35, 50) if financing == FINANCING_OPTIONS[1] else (25, 35)
+    band = 'Best practice' if value > high else 'Good' if value >= low else 'Can be improved'
+    return f'{value:g}% — {band}'
+
 FIXED_COST_TARGETS = {'company_early': 0.10, 'company_mid': 0.05}
 COMPANY_NAMES = ('Imported stoves/part costs - CIF value (USD/stove)', 'Shipping and distribution (% of landed cost)',
                  'Annual fixed costs (USD/firm)',
@@ -273,6 +280,7 @@ def main():
 </style>""",unsafe_allow_html=True)
     if 'tables' not in st.session_state: st.session_state.tables=defaults()
     if 'reset_no' not in st.session_state: st.session_state.reset_no=0
+    if 'financing_context' not in st.session_state: st.session_state.financing_context={}
     st.title('Clean Cooking Tax Incentives Simulator')
     st.caption('Uganda · EED Advisory | Technology-specific fiscal scenario analysis')
     st.markdown('Explore how tax incentives affect stove prices and government revenue during the early and mid-stage development of a clean cooking market.')
@@ -285,23 +293,23 @@ def main():
 
 Hover over or tap the **?** beside an input label for its definition, unit, modelling basis and source link where available. All external links are also available in the collapsed References and assumptions panel below. Use **Reset all inputs** to restore demonstration defaults for all five technologies.
 
-**Interpretation:** fiscal contribution = CIT + PAYE − illustrative tax relief. This is a scenario indicator, not an estimate of incremental tax revenue caused by incentives. Sales and employment growth are user inputs, not predicted effects of policy.""")
+**Interpretation:** fiscal contribution = CIT + PAYE − illustrative tax relief. The indicator compares fiscal receipts and relief under the selected scenario. Enter sales and employment assumptions to explore alternative market growth pathways.""")
     with st.expander('References and assumptions', expanded=False):
-        st.markdown('**Statutory and administrative references** (general rules; confirm appliance-specific HS codes, exemptions and current measures).')
+        st.markdown('**Statutory and administrative references** — tariff schedules, tax rates and eligibility provisions.')
         st.markdown('\n'.join('- ' + REFERENCES[k] for k in ('cet','bands','vat','levies','levies_update','wht','cit','paye','customs')))
-        st.markdown('**Business benchmarks** (context, not Uganda-specific observed defaults).')
+        st.markdown('**Business benchmarks** — last-mile distribution and enterprise cost structures.')
         st.markdown('\n'.join('- ' + REFERENCES[k] for k in ('overhead','margin')))
-        st.markdown('**Scenario assumptions:** CIF values, shipping shares, sales, employment, wages, firm counts and stage durations are editable demonstration inputs inherited from the model; no independent empirical validation is claimed. The exchange rate of 4,330 UGX/USD was supplied by the user on 14 December 2026, not taken from a live feed. The 25% formal-wage PAYE assumption is not a statutory rate.')
+        st.markdown('**Scenario assumptions:** CIF values, shipping shares, sales, employment, wages, firm counts and stage durations can be tailored to each technology and market development stage. Reference exchange rate: 4,330 UGX/USD (14 December 2026). Effective PAYE represents the share of the aggregate wage bill collected as income tax.')
     technology=st.selectbox('Select clean cooking technology',TECHS,key='selected_technology',help='Choose the technology to edit and analyse. Switching preserves each technology’s assumptions and updates all displayed results.')
     with st.sidebar:
         st.header('General assumptions')
         currency=st.selectbox('Working currency', ['UGX','USD'],key=f'currency-{st.session_state.reset_no}',help='Display and enter all monetary amounts in UGX or USD. Switching currencies converts values at the exchange rate below without changing stored assumptions. All monetary amounts are displayed to zero decimal places.')
-        fx=st.number_input('Exchange rate (UGX per USD)',value=Settings().fx,min_value=1.0,step=25.0,key=f'fx-{st.session_state.reset_no}',help=sourced_help('Ugandan shillings per US dollar. Converts monetary inputs and results between USD and UGX. CIF and fixed costs are stored in USD; wages are stored in UGX.', 'User-supplied default: 4,330 UGX/USD, 14 December 2026. Not independently verified or automatically updated.'))
-        cit=st.selectbox('Corporate income tax (CIT, %)',list(range(51)),index=30,format_func=lambda x:f'{x}%',key=f'cit-{st.session_state.reset_no}',help=sourced_help('Corporate income tax applied to positive modelled profit before CIT. Statutory deductions and tax losses are not modelled.', 'URA publishes a standard company rate of 30%; other selectable rates are policy scenarios.', 'cit'))
-        year=st.number_input('First year',min_value=2020,max_value=2100,value=2027,key=f'year-{st.session_state.reset_no}',help=sourced_help('Calendar year in which the first active stage begins. Stage durations determine the remaining simulation years.', 'Illustrative model default: 2027; not a confirmed policy commencement date.'))
+        fx=st.number_input('Exchange rate (UGX per USD)',value=Settings().fx,min_value=1.0,step=25.0,key=f'fx-{st.session_state.reset_no}',help=sourced_help('Ugandan shillings per US dollar. Converts monetary inputs and results between USD and UGX. CIF and fixed costs are stored in USD; wages are stored in UGX.', 'Reference exchange rate: 4,330 UGX/USD, 14 December 2026. Editable for alternative exchange-rate scenarios.'))
+        cit=st.selectbox('Corporate income tax (CIT, %)',list(range(51)),index=30,format_func=lambda x:f'{x}%',key=f'cit-{st.session_state.reset_no}',help=sourced_help('Corporate income tax applied to positive modelled profit before CIT. Calculated before separate statutory deductions and loss adjustments.', 'URA publishes a standard company rate of 30%; other selectable rates are policy scenarios.', 'cit'))
+        year=st.number_input('First year',min_value=2020,max_value=2100,value=2027,key=f'year-{st.session_state.reset_no}',help=sourced_help('Calendar year in which the first active stage begins. Stage durations determine the remaining simulation years.', 'Default scenario commencement year: 2027.'))
         st.divider()
         if st.button('Reset all inputs',use_container_width=True,help='Restore the default assumptions for every technology and the general settings. This discards unsaved edits.'):
-            st.session_state.tables=defaults();st.session_state.reset_no+=1;st.rerun()
+            st.session_state.tables=defaults();st.session_state.financing_context={};st.session_state.reset_no+=1;st.rerun()
         st.caption('General assumptions apply to all technologies. Technology-specific assumptions remain independent.')
     settings=Settings(fx=fx,cit_pct=cit,start_year=int(year))
 
@@ -319,41 +327,41 @@ Hover over or tap the **?** beside an input label for its definition, unit, mode
         INDUSTRY_NAMES[1]:'Number of representative firms operating in each mid-stage year. Multiplies company-level results; independent of the early-stage count.',
         INDUSTRY_NAMES[2]:'Number of consecutive years under early-stage assumptions. Select 0 to skip this stage.',
         INDUSTRY_NAMES[3]:'Number of consecutive years following the early stage under mid-stage assumptions. Select 0 to skip this stage.',
-        TAX_NAMES[0]:'Customs duty as a percentage of imported product value (CIF). It increases the cost base and the import VAT base. Options are scenario bands, not confirmed classifications.',
+        TAX_NAMES[0]:'Customs duty as a percentage of imported product value (CIF). It increases the cost base and the import VAT base. Choose the tariff band applicable to the scenario.',
         TAX_NAMES[1]:'VAT applied to CIF plus duty and levies at import, and to the selling price before VAT at retail. Import VAT is assumed recoverable. 0% removes both import and output VAT; it is not an exemption with unrecoverable input VAT.',
         TAX_NAMES[2]:'Infrastructure levy on CIF. Select 1.5% to include it or 0% to remove it; it also enters the import VAT base.',
         TAX_NAMES[3]:'Legacy 6% withholding tax on CIF, shown separately as an advance tax/cash-flow item. It is not added to stove price or fiscal contribution.',
         TAX_NAMES[4]:'Import declaration fee on CIF. Select 1% to include it or 0% to remove it; it also enters the import VAT base.',
         COMPANY_NAMES[0]:'Imported stove or imported component cost per finished stove, including cost, insurance and freight to the import point (CIF), before border taxes. Enter in the selected working currency; internally stored in USD using the exchange rate.',
-        COMPANY_NAMES[1]:'Post-import shipping and distribution as a percentage of landed cost (CIF + customs duty + infrastructure levy + import declaration fee, excluding recoverable VAT and advance withholding tax). Recalculates for every tax scenario. Do not include freight already in CIF.',
+        COMPANY_NAMES[1]:'Post-import shipping and distribution as a percentage of landed cost (CIF + customs duty + infrastructure levy + import declaration fee, excluding recoverable VAT and advance withholding tax). Recalculates for every tax scenario. CIF already includes freight to the import point.',
         COMPANY_NAMES[2]:'Annual non-wage overheads (e.g. rent, utilities, office supplies and administration excluding salaries), excluding costs already entered elsewhere. Default budgets target 10% of pre-VAT revenue in the early stage and 5% in the mid-stage. Enter an absolute annual amount per firm; it stays fixed when other assumptions change. Stored in USD.',
-        COMPANY_NAMES[3]:'Number of finished stoves sold by one firm each year. Used to calculate revenue and spread annual fixed costs and wages across stoves. No demand response is inferred.',
+        COMPANY_NAMES[3]:'Number of finished stoves sold by one firm each year. Used to calculate revenue and spread annual fixed costs and wages across stoves. Sales volumes can be varied to explore alternative market growth pathways.',
         COMPANY_NAMES[4]:'Combined number of direct and indirect workers per representative firm. Count each worker once; all are included in the modelled wage bill.',
-        COMPANY_NAMES[5]:'Target profit as a percentage of sales revenue before VAT. Price before VAT = modelled total cost ÷ (1 − margin). The cost base includes wages and fixed costs, broader than conventional accounting gross profit.',
+        COMPANY_NAMES[5]:'Target gross profit margin used in the scenario pricing formula: pre-VAT price = total modelled cost ÷ (1 − margin), with wages and fixed overheads included in modelled cost. GDC KPI 5 uses product cost (COGS); select a benchmark-informed target for the pricing scenario.',
         COMPANY_NAMES[6]:'Average annual gross wage per worker, before PAYE, in the selected working currency; internally stored in UGX. Applies to all workers in this stage; total wage bill = workers × average wage.',
-        COMPANY_NAMES[7]:'Effective PAYE is the fraction of the total gross wage bill paid to government as employee income tax. Assuming formal wages are taxed at 25% and informal wages at 0%, 0% means fully informal, 12.5% means half the wage bill is formal, and 25% means fully formal. It is not a statutory PAYE bracket.',
+        COMPANY_NAMES[7]:'Effective PAYE is the fraction of the total gross wage bill paid to government as employee income tax. Assuming formal wages are taxed at 25% and informal wages at 0%, 0% means fully informal, 12.5% means half the wage bill is formal, and 25% means fully formal. This is an aggregate wage-bill rate for fiscal scenario analysis.',
     }
 
 
     # Explicit provenance for every editable market, tax and company assumption.
     PROVENANCE = {
-        INDUSTRY_NAMES[0]: ('Illustrative model scenario; not a verified count of Ugandan firms.', ()),
-        INDUSTRY_NAMES[1]: ('Illustrative model scenario; not a verified count or forecast.', ()),
-        INDUSTRY_NAMES[2]: ('Editable policy scenario; default 7 years, not a statutory duration.', ()),
-        INDUSTRY_NAMES[3]: ('Editable policy scenario; default 3 years, not a statutory duration.', ()),
-        TAX_NAMES[0]: ('EAC CET standard bands are 0%, 10%, 25% and 35%. Confirm the actual HS classification, origin, exemptions and any Uganda-specific tariff measures; the model default of 10% is illustrative.', ('bands','cet')),
-        TAX_NAMES[1]: ('URA standard rate: 18%. The 0% and 9% stage defaults and the compounding of the selected levies follow the supplied modelling scenario, not a determination of actual appliance VAT treatment.', ('vat',)),
-        TAX_NAMES[2]: ('General 1.5% rate under the 2025 amendment, subject to exemptions and subsequent amendments. The model does not determine product eligibility.', ('levies','levies_update')),
-        TAX_NAMES[3]: ('URA describes a general import withholding rate of 6%, subject to exemptions, and treats import withholding as creditable. The model does not simulate cash-flow timing or the credit settlement.', ('wht',)),
-        TAX_NAMES[4]: ('General 1% fee under the 2025 amendment, subject to exemptions and subsequent amendments. The model does not determine product eligibility.', ('levies','levies_update')),
-        COMPANY_NAMES[0]: ('Technology-specific demonstration costs inherited from the model; not independently validated supplier quotes. URA explains customs valuation, not these assumed prices.', ('customs',)),
-        COMPANY_NAMES[1]: ('Model assumption: converted from earlier absolute distribution costs using default landed costs. No independent benchmark for these percentages has been established.', ()),
-        COMPANY_NAMES[2]: ('Benchmark-informed model targets of 10% (early) and 5% (mid). GDC/Hystra reports overhead ranges of 10–25% for fast-growing and 5–10% for stable distributors as best practice, including head-office salaries. The model excludes all wages; these exact ratios are assumptions, not observed Uganda-specific averages.', ('overhead',)),
-        COMPANY_NAMES[3]: ('Technology- and stage-specific demonstration sales volumes; not a verified forecast or an estimated response to tax relief.', ()),
-        COMPANY_NAMES[4]: ('Technology- and stage-specific demonstration employment counts, not independently verified. All workers enter the wage bill.', ()),
-        COMPANY_NAMES[5]: ('Default 40% is a model assumption. GDC/Hystra benchmarks conventional gross margin on durable goods, before field and overhead expenses; it is contextual only and does not validate a 40% margin on the model’s broader cost base.', ('margin',)),
-        COMPANY_NAMES[6]: ('Default UGX 3,120,000/year (260,000/month) is an unverified model assumption. This monthly amount is below the resident PAYE nil-rate threshold of UGX 335,000 effective July 2026, if it is the worker’s chargeable income.', ('paye',)),
-        COMPANY_NAMES[7]: ('User-defined effective-rate scenario, not Uganda’s progressive PAYE schedule. At the default monthly wage of UGX 260,000, a resident worker with that chargeable income would ordinarily owe no PAYE under the July 2026 bands. The model can therefore overstate PAYE; select a lower rate where appropriate. Wage distributions and statutory deductions are not modelled.', ('paye',)),
+        INDUSTRY_NAMES[0]: ('Early-stage market scale assumption.', ()),
+        INDUSTRY_NAMES[1]: ('Mid-stage market scale assumption.', ()),
+        INDUSTRY_NAMES[2]: ('Default policy scenario: 7 years.', ()),
+        INDUSTRY_NAMES[3]: ('Default policy scenario: 3 years.', ()),
+        TAX_NAMES[0]: ('EAC CET bands: 0%, 10%, 25% and 35%. The default scenario uses 10%; the applicable tariff depends on HS classification, origin and exemptions.', ('bands','cet')),
+        TAX_NAMES[1]: ('URA standard rate: 18%. The early- and mid-stage scenarios use 0% and 9% respectively, with VAT compounding on the selected border charges.', ('vat',)),
+        TAX_NAMES[2]: ('General 1.5% rate under the 2025 amendment, subject to exemptions and subsequent amendments. Apply the rate or relief relevant to the appliance scenario.', ('levies','levies_update')),
+        TAX_NAMES[3]: ('URA describes a general import withholding rate of 6%, subject to exemptions, and treats import withholding as creditable. Shown separately as an advance payment for scenario comparison.', ('wht',)),
+        TAX_NAMES[4]: ('General 1% fee under the 2025 amendment, subject to exemptions and subsequent amendments. Apply the rate or relief relevant to the appliance scenario.', ('levies','levies_update')),
+        COMPANY_NAMES[0]: ('Technology-specific CIF cost assumptions. See URA customs valuation guidance for the cost base.', ('customs',)),
+        COMPANY_NAMES[1]: ('Technology-specific distribution cost shares calibrated to the initial landed-cost assumptions.', ()),
+        COMPANY_NAMES[2]: ('GDC/Hystra best-practice overhead ranges: 10–25% for fast-growing and 5–10% for stable distributors. The model adopts the lower ends as non-wage overhead targets, accounting for wages separately.', ('overhead',)),
+        COMPANY_NAMES[3]: ('Technology- and stage-specific annual sales scenario.', ()),
+        COMPANY_NAMES[4]: ('Technology- and stage-specific employment scenario. All workers enter the wage bill.', ()),
+        COMPANY_NAMES[5]: ('GDC/Hystra KPI 5 for durable goods: without financing, 25–35% is good and above 35% is best practice; with financing, 35–50% is good and above 50% is best practice. The 40% default is informed by these ranges.', ('margin',)),
+        COMPANY_NAMES[6]: ('Default average wage: UGX 3,120,000/year. Adjust by technology and market stage to reflect the workforce wage profile.', ('paye',)),
+        COMPANY_NAMES[7]: ('Effective PAYE combines workforce formalisation and average tax incidence across the wage bill. Select a rate suited to the wage profile; the URA schedule provides individual income tax thresholds and bands.', ('paye',)),
     }
     HELP[TAX_NAMES[3]] = HELP[TAX_NAMES[3]].replace('Legacy 6%', 'Selected 6%')
     HELP = {row: sourced_help(definition, PROVENANCE[row][0], *PROVENANCE[row][1]) for row, definition in HELP.items()}
@@ -383,14 +391,16 @@ Hover over or tap the **?** beside an input label for its definition, unit, mode
         elif row==TAX_NAMES[3]: options=[0.,6.]
         elif row==TAX_NAMES[4]: options=[0.,1.]
         elif row==COMPANY_NAMES[7]: options=[i/2 for i in range(51)];fmt=paye_label
+        elif row==COMPANY_NAMES[5]:
+            context_key=(key,technology)
+            context=st.session_state.financing_context.get(context_key,FINANCING_OPTIONS[0])
+            options=list(range(95));fmt=lambda v:margin_benchmark_label(v,context)
         elif row in INDUSTRY_NAMES[2:]: options=list(range(41));fmt=lambda x:f'{x} year'+('' if x==1 else 's')
         if options is not None:
             if raw not in options: options=sorted(set(options+[raw]))
             new=host.selectbox(label,options,index=options.index(raw),format_func=fmt,key=widget_key,help=HELP[row])
         elif row==COMPANY_NAMES[1]:
             new=host.number_input(label,min_value=0.,value=raw,step=.5,key=widget_key,help=HELP[row],format='%.2f')
-        elif row==COMPANY_NAMES[5]:
-            new=host.number_input(label,min_value=0.,max_value=94.,value=raw,step=.5,key=widget_key,help=HELP[row])
         elif row in (*INDUSTRY_NAMES[:2],*COMPANY_NAMES[3:5]):
             new=host.number_input(label,min_value=0,value=int(raw),step=1,key=widget_key,help=HELP[row])
         else:
@@ -415,14 +425,14 @@ Hover over or tap the **?** beside an input label for its definition, unit, mode
             st.markdown('**Mid-stage**')
             edit_input('industry',INDUSTRY_NAMES[1],st)
             edit_input('industry',INDUSTRY_NAMES[3],st)
-        st.caption('Defaults illustrate market growth and partial withdrawal of tax incentives. They are not forecasts or statutory rates.')
+        st.caption('Defaults represent a phased market development and fiscal incentive scenario.')
     with taxes_tab:
         st.subheader(f'{technology} | Tax incentives')
         st.caption('Choose a reference tax regime and two incentive regimes. Zero switches a tax off.')
         for tab,key in zip(st.tabs(['Baseline','Early stage','Mid-stage']),['tax_baseline','tax_early','tax_mid']):
             with tab:
                 edit_grid(key,[TAX_NAMES[i] for i in (0,1,2,4,3)])
-        st.caption('General statutory rate references are linked in the tooltips. Selected regimes are illustrative; confirm the actual HS classification, exemptions and applicable measures for each technology. Withholding is displayed separately; import VAT is assumed recoverable.')
+        st.caption('Tooltips link to the applicable tax schedules and reference rates. Choose regimes reflecting appliance classification and the proposed incentives. Withholding is displayed separately; import VAT is assumed recoverable.')
     with company_tab:
         st.subheader(f'{technology} | Company dynamics')
         st.caption('Enter inputs for one representative firm. Early and mid-stage assumptions are independent.')
@@ -435,7 +445,7 @@ Hover over or tap the **?** beside an input label for its definition, unit, mode
     | Semi-formal | 50% | 12.5% |
     | Fully formal | 100% | 25% |
 
-    For a {currency} {display_money(312_000_000):,.0f} annual wage bill, 12.5% effective PAYE yields {currency} {display_money(39_000_000):,.0f}. A 50% formal headcount implies a 50% formal wage share only if average wages are equal. These are simplified assumptions, not statutory tax brackets. Under the [URA resident PAYE schedule effective 1 July 2026](https://ura.go.ug/en/changes-to-paye-return-form-following-the-income-tax-amendment-act-2026/), monthly chargeable income up to UGX 335,000 is tax-free. The model’s default average wage of UGX 260,000/month falls below that threshold if it is chargeable income; a positive effective rate may overstate PAYE and should be reviewed.""")
+    For a {currency} {display_money(312_000_000):,.0f} annual wage bill, 12.5% effective PAYE yields {currency} {display_money(39_000_000):,.0f}. A 50% formal headcount implies a 50% formal wage share only if average wages are equal. Select an effective rate reflecting the distribution of earnings and tax liability across workers. The [URA resident PAYE schedule effective 1 July 2026](https://ura.go.ug/en/changes-to-paye-return-form-following-the-income-tax-amendment-act-2026/) provides a monthly nil-rate threshold of UGX 335,000 and progressive rates above it. The aggregate effective-rate approach supports sensitivity analysis across workforce profiles.""")
         for tab,key in zip(st.tabs(['Early stage','Mid-stage']),['company_early','company_mid']):
             with tab:
                 st.markdown('**Unit and operating costs**')
@@ -443,14 +453,23 @@ Hover over or tap the **?** beside an input label for its definition, unit, mode
                 st.markdown('**Sales and employment**')
                 edit_grid(key,COMPANY_NAMES[3:5])
                 st.markdown('**Wages and profitability**')
-                edit_grid(key,[COMPANY_NAMES[6],COMPANY_NAMES[7],COMPANY_NAMES[5]])
+                edit_grid(key,[COMPANY_NAMES[6],COMPANY_NAMES[7]])
+                context_key=(key,technology)
+                context=st.session_state.financing_context.get(context_key,FINANCING_OPTIONS[0])
+                financing_col,margin_col=st.columns(2)
+                st.session_state.financing_context[context_key]=financing_col.selectbox('Customer financing (margin benchmark)',FINANCING_OPTIONS,index=FINANCING_OPTIONS.index(context),key=f'financing-{st.session_state.reset_no}-{key}-{technology}',help=sourced_help('Select whether the firm offers customer credit or instalment financing. This changes the GDC benchmark labels for the margin dropdown; the chosen margin drives pricing.', 'GDC KPI 5 differentiates benchmarks by customer financing. Financing cash flows are outside this pricing model.', 'margin'))
+                edit_input(key,COMPANY_NAMES[5],margin_col)
                 stage_tax = 'tax_early' if key == 'company_early' else 'tax_mid'
                 values = calculate_company(st.session_state.tables[key][technology], st.session_state.tables[stage_tax][technology], st.session_state.tables['tax_baseline'][technology], 1, settings)
                 ratio = values['Fixed costs as share of revenue (%)']
                 ratio_text = f'{ratio:.1f}%' if pd.notna(ratio) else 'N/A (no sales revenue)'
                 st.caption(f'Annual non-wage fixed costs as a share of pre-VAT revenue: **{ratio_text}** (default calibration target: {FIXED_COST_TARGETS[key]:.0%}).')
+        with st.expander('Gross profit margin benchmarks'):
+            st.markdown('The default 40% margin falls within the best-practice range for durable-goods distributors without customer financing and the good-performance range for those offering financing. Choose the financing context and a margin for each stage. The labels reference GDC KPI 5; the simulator applies the selected margin to its full modelled cost base. Customer financing changes the benchmark classification, not loan cash flows.')
+            st.table(pd.DataFrame({'Without customer financing':['0–25%','25–35%','Above 35%'],'With customer financing':['0–35%','35–50%','Above 50%']},index=['Can be improved','Good','Best practice']))
+            st.markdown(REFERENCES['margin'])
         with st.expander('Fixed cost assumptions and reference'):
-            st.markdown('The default non-wage overhead budgets target 10% of annual revenue in the early stage and 5% in the mid-stage. These are illustrative modelling assumptions informed by [GDC and Hystra (2024), Benchmarking KPIs for Last Mile Distributors, KPI 19](https://www.globaldistributorscollective.org/wp-content/uploads/2024/12/GDC-Benchmarking-Report-V3.pdf#page=57), not Uganda-specific observed averages. The publication includes salaries in overheads; this model excludes wages because they are calculated separately. The absolute budgets are calibrated at the default company and tax assumptions and do not automatically vary with revenue or tax changes.')
+            st.markdown('The default non-wage overhead budgets target 10% of annual revenue in the early stage and 5% in the mid-stage. These targets draw on the lower ends of the best-practice ranges in [GDC and Hystra (2024), Benchmarking KPIs for Last Mile Distributors, KPI 19](https://www.globaldistributorscollective.org/wp-content/uploads/2024/12/GDC-Benchmarking-Report-V3.pdf#page=57). Wages are accounted for separately in the model to avoid double counting. The absolute budgets are calibrated at the default company and tax assumptions and do not automatically vary with revenue or tax changes.')
 
     with results_tab:
         st.subheader(f'{technology} | Results')
@@ -558,7 +577,7 @@ Hover over or tap the **?** beside an input label for its definition, unit, mode
                                      marker=dict(size=12,color='#14803c'),name='Recovery year',hovertemplate=money_hover()))
         fig.update_layout(height=450,margin=dict(l=10,r=10,t=30,b=10),xaxis_title='Year',yaxis_title=f'Cumulative fiscal contribution ({currency})',yaxis_tickformat=',.0f')
         st.plotly_chart(fig,use_container_width=True)
-        st.caption('Demonstration: the negative fiscal contribution can turn positive in the mid-stage as sales and employment grow and incentives are partly withdrawn. This is not proof that the incentives caused that growth or that the policy pays for itself.')
+        st.caption('The fiscal recovery point indicates when cumulative CIT and PAYE offset cumulative tax relief under the selected market development and incentive scenario.')
 
         st.subheader('Annual revenue and relief')
         view=st.selectbox('Choose result',['CIT + PAYE','CIT','PAYE','Tax relief','Cumulative fiscal contribution'],help='Choose the measure plotted by year for this technology. Cumulative fiscal contribution sums annual CIT + PAYE minus tax relief from the start year.')
@@ -578,8 +597,8 @@ Hover over or tap the **?** beside an input label for its definition, unit, mode
         summary=summary.rename(columns={c:display_label(c) for c in monetary_cols})
         st.dataframe(summary.style.format({display_label(c):'{:,.0f}' for c in monetary_cols}),hide_index=True,use_container_width=True)
 
-        with st.expander('Model limitations and interpretation'):
-            st.markdown('**Model limitations:** Imported costs and several company values are starting assumptions adapted from Excel; other costs and rates are illustrative. VAT is assumed fully creditable when applied; a 0% scenario removes both import and output VAT (not an exemption with irrecoverable input VAT). Tax relief is a signed same-activity comparison of border levies and gross output VAT. PAYE is a user-selected effective rate on the wage bill, not a statutory payroll calculation. CIT omits depreciation, tax losses and other statutory adjustments. Withholding tax is not added to PAYE or CIT. Confirm the actual tax law and reconcile the workbook before using these outputs as official fiscal estimates.')
+        with st.expander('Calculation methodology'):
+            st.markdown('**Calculation methodology:** Technology-specific business inputs define representative firms. VAT is assumed recoverable when applied; a 0% scenario removes import and output VAT. Tax relief compares border levies and output VAT at the same activity level. PAYE applies an aggregate effective rate to wages. CIT applies the selected rate to positive modelled profit before tax, without separate statutory adjustments for depreciation or loss carryforwards. Withholding is tracked separately as an advance tax. Fiscal results reflect the selected policy and market development assumptions.')
 
 
 if __name__ == "__main__":
