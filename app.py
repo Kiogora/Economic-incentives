@@ -8,7 +8,7 @@ import base64
 import pandas as pd
 
 TECHS = ('Ethanol', 'LPG', 'Electricity', 'Biogas', 'Biomass')
-TAX_NAMES = ('Import duty (%)', 'VAT (%)', 'Infrastructure levy (%)', 'Withholding tax (%)', 'Import declaration fee (%)')
+TAX_NAMES = ('Import duty (%)', 'VAT (%)', 'Infrastructure levy (%)', 'Import declaration fee (%)')
 DUTY_OPTIONS = (0, 10, 25, 35)
 FINANCING_OPTIONS = ('Without customer financing', 'With customer financing')
 
@@ -35,7 +35,7 @@ def frame(rows):
 
 def defaults():
     baseline = {TAX_NAMES[0]:[10]*5,TAX_NAMES[1]:[18]*5,
-                TAX_NAMES[2]:[1.5]*5,TAX_NAMES[3]:[6]*5,TAX_NAMES[4]:[1]*5}
+                TAX_NAMES[2]:[1.5]*5,TAX_NAMES[3]:[1]*5}
     early = {k:v.copy() for k,v in baseline.items()}
     for k in TAX_NAMES[1:]: early[k]=[0]*5
     mid = {k:v.copy() for k,v in early.items()}
@@ -103,7 +103,7 @@ def import_breakdown(cif, tax):
     """Chart-based import tax assumptions; withholding is not a price cost."""
     duty = cif * float(tax[TAX_NAMES[0]]) / 100
     levy = cif * float(tax[TAX_NAMES[2]]) / 100
-    declaration = cif * float(tax[TAX_NAMES[4]]) / 100
+    declaration = cif * float(tax[TAX_NAMES[3]]) / 100
     vat_rate = float(tax[TAX_NAMES[1]]) / 100
     return {
         'Product value': cif,
@@ -137,7 +137,7 @@ def calculate_company(co, tax, baseline_tax, firms, settings):
 
     Import VAT is assumed fully creditable against output VAT when VAT applies.
     A 0% VAT scenario removes both import and output VAT. This is not an exemption
-    with irrecoverable input VAT. Withholding remains a separate cash-flow item.
+    with irrecoverable input VAT. Import withholding is an advance income tax payment outside this model.
     """
     fx=settings.fx
     units=float(co[COMPANY_NAMES[3]])*firms
@@ -169,7 +169,6 @@ def calculate_company(co, tax, baseline_tax, firms, settings):
     paye=wages*paye_pct/100
     # Same volumes and inputs: a signed difference permits higher taxes to offset relief.
     tax_relief=base_border+base_vat-border_nonvat-vat
-    withholding=cif*float(tax[TAX_NAMES[3]])/100
     per_unit=lambda value: value/units if units else 0
     return {
         'Average wages per worker (UGX/year)':average_wage,'Effective PAYE (%)':paye_pct,
@@ -187,7 +186,6 @@ def calculate_company(co, tax, baseline_tax, firms, settings):
         'Import declaration fee (UGX)':imp['Import declaration fee'],
         'Import VAT (UGX)':import_vat,'VAT (UGX)':vat,
         'Net domestic VAT after import credit (UGX)':vat-import_vat,
-        'Withholding tax (UGX; shown only)':withholding,
         'Tax relief (UGX)':tax_relief,
         'CIT + PAYE (UGX)':cit+paye,
         'Fiscal contribution after relief (UGX)':cit+paye-tax_relief,
@@ -285,7 +283,7 @@ def main():
     if 'tables' not in st.session_state: st.session_state.tables=defaults()
     if 'reset_no' not in st.session_state: st.session_state.reset_no=0
     if 'financing_context' not in st.session_state: st.session_state.financing_context={}
-    hero_left, hero_right = st.columns([1, 1.45])
+    hero_left, hero_right = st.columns([1, 3])
     with hero_left:
         st.image(base64.b64decode(REPORT_COVER_B64), use_container_width=True)
     with hero_right:
@@ -293,26 +291,30 @@ def main():
         st.title('Economic Impact Assessment of Fiscal Incentives for Clean Cooking Solutions in Uganda')
         st.markdown('**Interactive fiscal incentives tool**')
         st.markdown('This tool is a focused interactive subset of the draft report **Economic Impact Assessment of Fiscal Incentives for Clean Cooking Solutions in Uganda**. It allows users to test how selected fiscal incentives affect stove prices, company economics and government revenue for individual clean cooking technologies in Uganda.')
-        st.info('Use the technology selector below to work on one clean cooking technology at a time. Adjust the market assumptions, tax incentives and company dynamics, then review the price and fiscal results for that technology.')
-    with st.expander('User guide — how to use this tool',expanded=True):
-        st.markdown("""1. **Select a technology** below. All inputs, prices, charts and fiscal results will refer only to that technology. Switch technologies at any time; your edits are retained for this session.
-2. **General assumptions:** in the sidebar, choose whether to work in UGX or USD, then adjust the exchange rate, corporate income tax (CIT) and first year if needed. Monetary values are displayed to zero decimal places, while calculations retain full precision.
-3. **Market assumptions:** enter the number of firms and the duration of the early and mid stages for the selected technology.
-4. **Tax incentives:** set a baseline (reference tax regime), then choose the early- and mid-stage duties, VAT and levies. The baseline is used to calculate price differences and illustrative tax relief at the same level of activity.
-5. **Company dynamics:** enter CIF costs, shipping and distribution as a share of landed cost, non-wage fixed costs, annual sales, employment, average wages per worker and effective PAYE for a representative firm in each stage. Default fixed costs are calibrated to 10% of pre-VAT revenue in the early stage and 5% in the mid-stage. The absolute budgets remain editable and fixed when other assumptions change.
-6. **Results:** review the per-stove retail price, duty sensitivity, annual tax receipts and cumulative fiscal contribution. Charts recalculate automatically as inputs change.
+        st.markdown('Configure the reference tax regime and two market development stages, then compare affordability and fiscal recovery for the selected technology.')
+    with st.expander('User guide — how to use this tool', expanded=False):
+        st.markdown("""Select a technology and working currency in the sidebar. Follow the five tabs in order:
 
-Hover over or tap the **?** beside an input label for its definition, unit, modelling basis and source link where available. All external links are also available in the collapsed References and assumptions panel below. Use **Reset all inputs** to restore demonstration defaults for all five technologies.
+1. **Market setup:** set the number of firms, start year and duration of each stage. General settings (exchange rate and CIT) are in the sidebar.
+2. **Baseline tax regime:** define the reference tax rates against which the two incentive stages are assessed.
+3. **Early-stage scenario:** set the incentive tax rates and the economics of a representative early-stage firm.
+4. **Mid-stage scenario:** set the incentive tax rates and representative firm assumptions for the next stage.
+5. **Results:** review the final stove price in each stage, fiscal recovery and supporting calculations. Results update automatically as inputs change.
 
-**Interpretation:** fiscal contribution = CIT + PAYE − illustrative tax relief. The indicator compares fiscal receipts and relief under the selected scenario. Enter sales and employment assumptions to explore alternative market growth pathways.""")
+Each input has a **?** help icon with its definition and reference where available. Edits are retained when switching technologies during a session. Monetary values are displayed to zero decimal places. The **Reset all inputs** button restores the defaults across all technologies.
+
+**Interpretation:** fiscal contribution = CIT + PAYE − illustrative tax relief. Baseline comparisons hold company activity constant and change only the selected tax rates.""")
     with st.expander('References and assumptions used in this tool', expanded=False):
         st.markdown('**Statutory and administrative references** — tariff schedules, tax rates and eligibility provisions.')
-        st.markdown('\n'.join('- ' + REFERENCES[k] for k in ('cet','bands','vat','levies','levies_update','wht','cit','paye','customs')))
+        st.markdown('\n'.join('- ' + REFERENCES[k] for k in ('cet','bands','vat','levies','levies_update','cit','paye','customs')))
+        st.markdown('Import withholding is a creditable advance income tax payment and is outside the scope of the incentive inputs. ' + REFERENCES['wht'])
         st.markdown('**Business benchmarks** — last-mile distribution and enterprise cost structures.')
         st.markdown('\n'.join('- ' + REFERENCES[k] for k in ('overhead','margin')))
         st.markdown('**Scenario assumptions:** CIF values, shipping shares, sales, employment, wages, firm counts and stage durations can be tailored to each technology and market development stage. This tool is a subset of the draft report and is intended for interactive scenario testing. Reference exchange rate: 4,330 UGX/USD (14 December 2026). Effective PAYE represents the share of the aggregate wage bill collected as income tax.')
-    technology=st.selectbox('Select clean cooking technology',TECHS,key='selected_technology',help='Choose the technology to edit and analyse. Switching preserves each technology’s assumptions and updates all displayed results.')
     with st.sidebar:
+        st.header('Analysis scope')
+        technology=st.selectbox('Clean cooking technology',TECHS,key='selected_technology',help='Choose the technology to edit and analyse. Switching preserves each technology’s assumptions and updates all displayed results.')
+        st.divider()
         st.header('General assumptions')
         currency=st.selectbox('Working currency', ['UGX','USD'],key=f'currency-{st.session_state.reset_no}',help='Display and enter all monetary amounts in UGX or USD. Switching currencies converts values at the exchange rate below without changing stored assumptions. All monetary amounts are displayed to zero decimal places.')
         fx=st.number_input('Exchange rate (UGX per USD)',value=Settings().fx,min_value=1.0,step=25.0,key=f'fx-{st.session_state.reset_no}',help=sourced_help('Ugandan shillings per US dollar. Converts monetary inputs and results between USD and UGX. CIF and fixed costs are stored in USD; wages are stored in UGX.', 'Reference exchange rate: 4,330 UGX/USD, 14 December 2026. Editable for alternative exchange-rate scenarios.'))
@@ -341,8 +343,7 @@ Hover over or tap the **?** beside an input label for its definition, unit, mode
         TAX_NAMES[0]:'Customs duty as a percentage of imported product value (CIF). It increases the cost base and the import VAT base. Choose the tariff band applicable to the scenario.',
         TAX_NAMES[1]:'VAT applied to CIF plus duty and levies at import, and to the selling price before VAT at retail. Import VAT is assumed recoverable. 0% removes both import and output VAT; it is not an exemption with unrecoverable input VAT.',
         TAX_NAMES[2]:'Infrastructure levy on CIF. Select 1.5% to include it or 0% to remove it; it also enters the import VAT base.',
-        TAX_NAMES[3]:'Legacy 6% withholding tax on CIF, shown separately as an advance tax/cash-flow item. It is not added to stove price or fiscal contribution.',
-        TAX_NAMES[4]:'Import declaration fee on CIF. Select 1% to include it or 0% to remove it; it also enters the import VAT base.',
+        TAX_NAMES[3]:'Import declaration fee on CIF. Select 1% to include it or 0% to remove it; it also enters the import VAT base.',
         COMPANY_NAMES[0]:'Imported stove or imported component cost per finished stove, including cost, insurance and freight to the import point (CIF), before border taxes. Enter in the selected working currency; internally stored in USD using the exchange rate.',
         COMPANY_NAMES[1]:'Post-import shipping and distribution as a percentage of landed cost (CIF + customs duty + infrastructure levy + import declaration fee, excluding recoverable VAT and advance withholding tax). Recalculates for every tax scenario. CIF already includes freight to the import point.',
         COMPANY_NAMES[2]:'Annual non-wage overheads (e.g. rent, utilities, office supplies and administration excluding salaries), excluding costs already entered elsewhere. Default budgets target 10% of pre-VAT revenue in the early stage and 5% in the mid-stage. Enter an absolute annual amount per firm; it stays fixed when other assumptions change. Stored in USD.',
@@ -363,8 +364,7 @@ Hover over or tap the **?** beside an input label for its definition, unit, mode
         TAX_NAMES[0]: ('EAC CET bands: 0%, 10%, 25% and 35%. The default scenario uses 10%; the applicable tariff depends on HS classification, origin and exemptions.', ('bands','cet')),
         TAX_NAMES[1]: ('URA standard rate: 18%. The early- and mid-stage scenarios use 0% and 9% respectively, with VAT compounding on the selected border charges.', ('vat',)),
         TAX_NAMES[2]: ('General 1.5% rate under the 2025 amendment, subject to exemptions and subsequent amendments. Apply the rate or relief relevant to the appliance scenario.', ('levies','levies_update')),
-        TAX_NAMES[3]: ('URA describes a general import withholding rate of 6%, subject to exemptions, and treats import withholding as creditable. Shown separately as an advance payment for scenario comparison.', ('wht',)),
-        TAX_NAMES[4]: ('General 1% fee under the 2025 amendment, subject to exemptions and subsequent amendments. Apply the rate or relief relevant to the appliance scenario.', ('levies','levies_update')),
+        TAX_NAMES[3]: ('General 1% fee under the 2025 amendment, subject to exemptions and subsequent amendments. Apply the rate or relief relevant to the appliance scenario.', ('levies','levies_update')),
         COMPANY_NAMES[0]: ('Technology-specific CIF cost assumptions. See URA customs valuation guidance for the cost base.', ('customs',)),
         COMPANY_NAMES[1]: ('Technology-specific distribution cost shares calibrated to the initial landed-cost assumptions.', ()),
         COMPANY_NAMES[2]: ('GDC/Hystra best-practice overhead ranges: 10–25% for fast-growing and 5–10% for stable distributors. The model adopts the lower ends as non-wage overhead targets, accounting for wages separately.', ('overhead',)),
@@ -374,7 +374,6 @@ Hover over or tap the **?** beside an input label for its definition, unit, mode
         COMPANY_NAMES[6]: ('Default average wage: UGX 3,120,000/year. Adjust by technology and market stage to reflect the workforce wage profile.', ('paye',)),
         COMPANY_NAMES[7]: ('Effective PAYE combines workforce formalisation and average tax incidence across the wage bill. Select a rate suited to the wage profile; the URA schedule provides individual income tax thresholds and bands.', ('paye',)),
     }
-    HELP[TAX_NAMES[3]] = HELP[TAX_NAMES[3]].replace('Legacy 6%', 'Selected 6%')
     HELP = {row: sourced_help(definition, PROVENANCE[row][0], *PROVENANCE[row][1]) for row, definition in HELP.items()}
 
     def percent_label(v): return f'{v:g}%'
@@ -399,8 +398,7 @@ Hover over or tap the **?** beside an input label for its definition, unit, mode
         if row==TAX_NAMES[0]: options=list(DUTY_OPTIONS)
         elif row==TAX_NAMES[1]: options=[i/2 for i in range(37)]
         elif row==TAX_NAMES[2]: options=[0.,1.5]
-        elif row==TAX_NAMES[3]: options=[0.,6.]
-        elif row==TAX_NAMES[4]: options=[0.,1.]
+        elif row==TAX_NAMES[3]: options=[0.,1.]
         elif row==COMPANY_NAMES[7]: options=[i/2 for i in range(51)];fmt=paye_label
         elif row==COMPANY_NAMES[5]:
             context_key=(key,technology)
@@ -423,58 +421,56 @@ Hover over or tap the **?** beside an input label for its definition, unit, mode
             cols=st.columns(2)
             for row,col in zip(rows[i:i+2],cols): edit_input(key,row,col)
 
-    market_tab,taxes_tab,company_tab,results_tab=st.tabs(['1. Market assumptions','2. Tax incentives','3. Company dynamics','4. Results'])
+    st.divider()
+    st.header(f'{technology} | Scenario workspace')
+    st.caption(f'Working currency: {currency} · First year: {settings.start_year} · Corporate income tax: {settings.cit_pct:g}%')
+    st.caption('Steps 1–4: scenario inputs  |  Step 5: comparative results')
+    market_tab, baseline_tab, early_tab, mid_tab, results_tab = st.tabs([
+        '1. Market setup', '2. Baseline taxes', '3. Early stage', '4. Mid-stage', '5. Results'])
+
     with market_tab:
-        st.subheader(f'{technology} | Market assumptions')
-        st.caption('Set the scale and duration of each stage. Inputs are specific to the selected technology.')
-        early,mid=st.columns(2)
+        st.subheader('1. Market setup')
+        st.caption('Define the size and timing of the market for the selected technology. Each stage uses its own representative firm assumptions.')
+        early, mid = st.columns(2)
         with early:
-            st.markdown('**Early stage**')
-            edit_input('industry',INDUSTRY_NAMES[0],st)
-            edit_input('industry',INDUSTRY_NAMES[2],st)
+            with st.container(border=True):
+                st.markdown('#### Early stage — market creation')
+                edit_input('industry', INDUSTRY_NAMES[0], st)
+                edit_input('industry', INDUSTRY_NAMES[2], st)
         with mid:
-            st.markdown('**Mid-stage**')
-            edit_input('industry',INDUSTRY_NAMES[1],st)
-            edit_input('industry',INDUSTRY_NAMES[3],st)
-        st.caption('Defaults represent a phased market development and fiscal incentive scenario.')
-    with taxes_tab:
-        st.subheader(f'{technology} | Tax incentives')
-        st.caption('Choose a reference tax regime and two incentive regimes. Zero switches a tax off.')
-        for tab,key in zip(st.tabs(['Baseline','Early stage','Mid-stage']),['tax_baseline','tax_early','tax_mid']):
-            with tab:
-                edit_grid(key,[TAX_NAMES[i] for i in (0,1,2,4,3)])
-        st.caption('Tooltips link to the applicable tax schedules and reference rates. Choose regimes reflecting appliance classification and the proposed incentives. Withholding is displayed separately; import VAT is assumed recoverable.')
-    with company_tab:
-        st.subheader(f'{technology} | Company dynamics')
-        st.caption('Enter inputs for one representative firm. Early and mid-stage assumptions are independent.')
+            with st.container(border=True):
+                st.markdown('#### Mid-stage — market development')
+                edit_input('industry', INDUSTRY_NAMES[1], st)
+                edit_input('industry', INDUSTRY_NAMES[3], st)
+        industry = st.session_state.tables['industry'][technology]
+        early_years, mid_years = (int(industry[k]) for k in INDUSTRY_NAMES[2:])
+        def period(start, duration):
+            return 'Not modelled' if not duration else str(start) if duration == 1 else f'{start}–{start+duration-1}'
+        a,b,c = st.columns(3)
+        a.metric('Early-stage period', period(settings.start_year, early_years))
+        b.metric('Mid-stage period', period(settings.start_year+early_years, mid_years))
+        c.metric('Total model duration', f'{early_years+mid_years} years')
+        st.caption('Next: set the baseline tax regime in step 2.')
+
+    with baseline_tab:
+        st.subheader('2. Baseline tax regime')
+        st.markdown('Set the **reference tax rates** against which the early and mid-stage incentive scenarios are compared. The baseline is a comparator, not an additional stage in the timeline.')
+        with st.container(border=True):
+            edit_grid('tax_baseline', TAX_NAMES)
+        st.caption('For each stage, the baseline retail price and tax relief are calculated using that stage’s company assumptions, with only the tax rates changed.')
+        st.caption('Next: configure early-stage tax incentives and company economics in step 3.')
+
+    def show_company_notes():
         with st.expander('Effective PAYE explained'):
             st.markdown(f"""Effective PAYE is the percentage of the **entire gross wage bill** collected as employee income tax. The model assumes 25% effective tax on formal wages and 0% on informal wages.
 
-    | Scenario | Formal share of wage bill | Effective PAYE |
-    |---|---:|---:|
-    | Fully informal | 0% | 0% |
-    | Semi-formal | 50% | 12.5% |
-    | Fully formal | 100% | 25% |
+| Scenario | Formal share of wage bill | Effective PAYE |
+|---|---:|---:|
+| Fully informal | 0% | 0% |
+| Semi-formal | 50% | 12.5% |
+| Fully formal | 100% | 25% |
 
-    For a {currency} {display_money(312_000_000):,.0f} annual wage bill, 12.5% effective PAYE yields {currency} {display_money(39_000_000):,.0f}. A 50% formal headcount implies a 50% formal wage share only if average wages are equal. Select an effective rate reflecting the distribution of earnings and tax liability across workers. The [URA resident PAYE schedule effective 1 July 2026](https://ura.go.ug/en/changes-to-paye-return-form-following-the-income-tax-amendment-act-2026/) provides a monthly nil-rate threshold of UGX 335,000 and progressive rates above it. The aggregate effective-rate approach supports sensitivity analysis across workforce profiles.""")
-        for tab,key in zip(st.tabs(['Early stage','Mid-stage']),['company_early','company_mid']):
-            with tab:
-                st.markdown('**Unit and operating costs**')
-                edit_grid(key,COMPANY_NAMES[:3])
-                st.markdown('**Sales and employment**')
-                edit_grid(key,COMPANY_NAMES[3:5])
-                st.markdown('**Wages and profitability**')
-                edit_grid(key,[COMPANY_NAMES[6],COMPANY_NAMES[7]])
-                context_key=(key,technology)
-                context=st.session_state.financing_context.get(context_key,FINANCING_OPTIONS[0])
-                financing_col,margin_col=st.columns(2)
-                st.session_state.financing_context[context_key]=financing_col.selectbox('Customer financing (margin benchmark)',FINANCING_OPTIONS,index=FINANCING_OPTIONS.index(context),key=f'financing-{st.session_state.reset_no}-{key}-{technology}',help=sourced_help('Select whether the firm offers customer credit or instalment financing. This changes the GDC benchmark labels for the margin dropdown; the chosen margin drives pricing.', 'GDC KPI 5 differentiates benchmarks by customer financing. Financing cash flows are outside this pricing model.', 'margin'))
-                edit_input(key,COMPANY_NAMES[5],margin_col)
-                stage_tax = 'tax_early' if key == 'company_early' else 'tax_mid'
-                values = calculate_company(st.session_state.tables[key][technology], st.session_state.tables[stage_tax][technology], st.session_state.tables['tax_baseline'][technology], 1, settings)
-                ratio = values['Fixed costs as share of revenue (%)']
-                ratio_text = f'{ratio:.1f}%' if pd.notna(ratio) else 'N/A (no sales revenue)'
-                st.caption(f'Annual non-wage fixed costs as a share of pre-VAT revenue: **{ratio_text}** (default calibration target: {FIXED_COST_TARGETS[key]:.0%}).')
+For a {currency} {display_money(312_000_000):,.0f} annual wage bill, 12.5% effective PAYE yields {currency} {display_money(39_000_000):,.0f}. A 50% formal headcount implies a 50% formal wage share only if average wages are equal. Select an effective rate reflecting the distribution of earnings and tax liability across workers. The [URA resident PAYE schedule effective 1 July 2026](https://ura.go.ug/en/changes-to-paye-return-form-following-the-income-tax-amendment-act-2026/) provides a monthly nil-rate threshold of UGX 335,000 and progressive rates above it. The aggregate effective-rate approach supports sensitivity analysis across workforce profiles.""")
         with st.expander('Gross profit margin benchmarks'):
             st.markdown('The default 40% margin falls within the best-practice range for durable-goods distributors without customer financing and the good-performance range for those offering financing. Choose the financing context and a margin for each stage. The labels reference GDC KPI 5; the simulator applies the selected margin to its full modelled cost base. Customer financing changes the benchmark classification, not loan cash flows.')
             st.table(pd.DataFrame({'Without customer financing':['0–25%','25–35%','Above 35%'],'With customer financing':['0–35%','35–50%','Above 50%']},index=['Can be improved','Good','Best practice']))
@@ -482,134 +478,205 @@ Hover over or tap the **?** beside an input label for its definition, unit, mode
         with st.expander('Fixed cost assumptions and reference'):
             st.markdown('The default non-wage overhead budgets target 10% of annual revenue in the early stage and 5% in the mid-stage. These targets draw on the lower ends of the best-practice ranges in [GDC and Hystra (2024), Benchmarking KPIs for Last Mile Distributors, KPI 19](https://www.globaldistributorscollective.org/wp-content/uploads/2024/12/GDC-Benchmarking-Report-V3.pdf#page=57). Wages are accounted for separately in the model to avoid double counting. The absolute budgets are calibrated at the default company and tax assumptions and do not automatically vary with revenue or tax changes.')
 
-    with results_tab:
-        st.subheader(f'{technology} | Results')
-        st.caption('All results below are for the selected technology only. Change inputs in the preceding tabs to recalculate.')
-        st.markdown('**Representative firm: early and mid-stage comparison**')
-        output_rows = {
-            'Import cost incl. taxes (UGX/stove)': 'Import cost incl. taxes (UGX/stove)',
-            'Landed cost excl. recoverable VAT (UGX/stove)': 'Landed cost excl. recoverable VAT (UGX/stove)',
-            'Shipping and distribution (UGX/stove)': 'Shipping and distribution (UGX/stove)',
-            'Retail price before VAT (UGX/stove)': 'Selling price before VAT (UGX)',
-            'Final retail price incl. VAT (UGX/stove)': 'Selling price per stove (UGX)',
-            'Baseline retail price (UGX/stove)': 'Baseline selling price per stove (UGX)',
-            'Price change vs baseline (UGX/stove)': 'Price change vs baseline (UGX/stove)',
-            'Annual fixed costs excl. wages (UGX/firm)': 'Annual fixed costs (UGX)',
-            'Annual sales revenue excl. VAT (UGX/firm)': 'Annual sales revenue (UGX)',
-            'Profit before CIT (UGX/firm)': 'Profit before CIT (UGX)',
-            'PAYE (UGX/firm)': 'PAYE (UGX)',
-            'CIT (UGX/firm)': 'CIT (UGX)',
-            'Withholding tax (UGX/firm; shown only)': 'Withholding tax (UGX; shown only)',
-        }
-        out={}
-        for stage,key,tax_key in [('Early stage','company_early','tax_early'),('Mid-stage','company_mid','tax_mid')]:
-            vals=calculate_company(st.session_state.tables[key][technology],st.session_state.tables[tax_key][technology],st.session_state.tables['tax_baseline'][technology],1,settings)
-            out[stage]={display_label(label):f'{display_money(vals[source]):,.0f}' for label,source in output_rows.items()}
-            ratio=vals['Fixed costs as share of revenue (%)']
-            out[stage]['Fixed costs as share of pre-VAT revenue (%)']=f'{ratio:.1f}%' if pd.notna(ratio) else 'N/A'
-        st.dataframe(pd.DataFrame(out),use_container_width=True)
-        st.caption('Per representative firm, per year. Retail price includes output VAT; import VAT is assumed recoverable. Distribution is calculated on landed cost excluding recoverable VAT. Baseline uses the same company assumptions, changing only taxes.')
 
-        st.subheader('Stove price sensitivity to import duty')
-        st.caption('Compare all four duty bands while holding the selected stage’s other tax rates and company assumptions constant. Changes to the tax tables above also update the fiscal model below.')
-        profile=st.selectbox('Tax profile', ['Baseline','Early stage','Mid-stage'],help='Choose which stage’s tax rates and representative firm inputs are used in the four duty sensitivity cases. Baseline uses early-stage company inputs.')
-        selected_tech=technology
-        profile_keys={'Baseline':'tax_baseline','Early stage':'tax_early','Mid-stage':'tax_mid'}
-        profile_tax=st.session_state.tables[profile_keys[profile]][selected_tech]
-        company=st.session_state.tables['company_mid' if profile=='Mid-stage' else 'company_early'][selected_tech]
-        baseline_tax=st.session_state.tables['tax_baseline'][selected_tech]
-        selected_duty=int(profile_tax[TAX_NAMES[0]])
-        labels=[f'{d}% duty'+(' (selected)' if d==selected_duty else '') for d in DUTY_OPTIONS]
-        import_cases=[]; retail_cases=[]
-        for duty_rate in DUTY_OPTIONS:
-            rates=profile_tax.copy()
-            rates[TAX_NAMES[0]]=duty_rate
-            import_cases.append(import_breakdown(100,rates))
-            retail_cases.append(calculate_company(company,rates,baseline_tax,1,settings))
-        colors=['#bdc9d3','#305f83','#e2a84e','#a67b42','#438f83','#ab4b4b']
-        fig_price=go.Figure()
-        for component,color in zip(import_cases[0],colors):
-            vals=[case[component] for case in import_cases]
-            fig_price.add_bar(name=component,x=labels,y=vals,marker_color=color,
-                              text=[f'{v:.2f}%' if v>=8 else '' for v in vals],textposition='inside',
-                              hovertemplate='%{y:.2f}% of CIF<extra>%{fullData.name}</extra>')
-        for x,case in zip(labels,import_cases):
-            total=sum(case.values())
-            fig_price.add_annotation(x=x,y=total,text=f'<b>{total:.2f}%</b>',showarrow=False,yshift=12)
-        fig_price.update_layout(barmode='stack',height=420,margin=dict(l=10,r=10,t=35,b=10),
-                                yaxis=dict(title='Import cost (% of CIF)',ticksuffix='%',range=[0,max(sum(c.values()) for c in import_cases)*1.15]),
-                                legend=dict(orientation='h',y=-0.19),xaxis_title=None)
-        import_tab,retail_tab=st.tabs(['Import cost breakdown (% of CIF)',f'Final retail price ({currency}/stove)'])
-        with import_tab:
-            st.plotly_chart(fig_price,use_container_width=True)
-            breakdown=pd.DataFrame(import_cases,index=labels).T
-            breakdown.loc['Total import cost']=breakdown.sum()
-            st.dataframe(breakdown.style.format('{:.2f}%'),use_container_width=True)
-        with retail_tab:
-            fig_retail=go.Figure()
-            pretax=[display_money(c['Selling price before VAT (UGX)']) for c in retail_cases]
-            totals=[display_money(c['Selling price per stove (UGX)']) for c in retail_cases]
-            fig_retail.add_bar(x=labels,y=pretax,name='Retail price before VAT',marker_color='#305f83',hovertemplate=money_hover())
-            fig_retail.add_bar(x=labels,y=[t-p for t,p in zip(totals,pretax)],name='Output VAT',marker_color='#438f83',hovertemplate=money_hover())
-            for x,total in zip(labels,totals):
-                fig_retail.add_annotation(x=x,y=total,text=f'<b>{total:,.0f}</b>',showarrow=False,yshift=12)
-            fig_retail.update_layout(barmode='stack',height=420,margin=dict(l=10,r=10,t=35,b=10),
-                                    yaxis=dict(title=f'{currency} per stove',tickformat=',.0f',range=[0,max(1,max(totals)*1.15)]),legend=dict(orientation='h',y=-0.15))
-            st.plotly_chart(fig_retail,use_container_width=True)
-            st.caption('Retail price includes business costs and target gross profit margin. Import VAT is credited against output VAT; it is not added twice. Baseline profile uses early-stage company inputs.')
-            price_rows=['Selling price before VAT (UGX)','Selling price per stove (UGX)','Baseline selling price per stove (UGX)','Price change vs baseline (UGX/stove)']
-            st.dataframe(display_money(pd.DataFrame(retail_cases,index=labels)[price_rows].T).rename(index=display_label).style.format('{:,.0f}'),use_container_width=True)
-
-        try: annual,details=simulate(st.session_state.tables,settings,technologies=[technology])
-        except (ValueError,OverflowError) as e:st.error(str(e));st.stop()
-        if annual.empty:
-            st.info('Set at least one stage to one year for this technology to see fiscal results.')
-            st.stop()
-
-        st.subheader('Government revenue and fiscal recovery')
-        st.caption('Tax receipts from company income tax (CIT) and employee income tax (PAYE), plus a signed tax-relief measure (baseline minus scenario border levies and VAT, holding company activity constant).')
-        total_cit=annual['CIT (UGX)'].sum();total_paye=annual['PAYE (UGX)'].sum();relief=annual['Tax relief (UGX)'].sum()
+    def edit_stage(company_key, tax_key, stage_title, step, purpose):
+        st.subheader(f'{step}. {stage_title} scenario')
+        st.caption(purpose + ' All company inputs are annual or per stove, for one representative firm as labelled.')
+        with st.container(border=True):
+            st.markdown('#### A. Fiscal incentives')
+            st.caption('Set the taxes and levies applicable in this stage. Select zero to remove a tax.')
+            edit_grid(tax_key, TAX_NAMES)
+        with st.container(border=True):
+            st.markdown('#### B. Company costs')
+            edit_grid(company_key, COMPANY_NAMES[:2])
+            edit_input(company_key, COMPANY_NAMES[2], st)
+        with st.container(border=True):
+            st.markdown('#### C. Sales and employment')
+            edit_grid(company_key, COMPANY_NAMES[3:5])
+            edit_grid(company_key, [COMPANY_NAMES[6], COMPANY_NAMES[7]])
+        with st.container(border=True):
+            st.markdown('#### D. Pricing and profitability')
+            context_key=(company_key, technology)
+            context=st.session_state.financing_context.get(context_key, FINANCING_OPTIONS[0])
+            financing_col, margin_col = st.columns(2)
+            st.session_state.financing_context[context_key]=financing_col.selectbox('Customer financing (margin benchmark)',FINANCING_OPTIONS,index=FINANCING_OPTIONS.index(context),key=f'financing-{st.session_state.reset_no}-{company_key}-{technology}',help=sourced_help('Select whether the firm offers customer credit or instalment financing. This changes the GDC benchmark labels for the margin dropdown; the chosen margin drives pricing.', 'GDC KPI 5 differentiates benchmarks by customer financing. Financing cash flows are outside this pricing model.', 'margin'))
+            edit_input(company_key, COMPANY_NAMES[5], margin_col)
+        values=calculate_company(st.session_state.tables[company_key][technology],st.session_state.tables[tax_key][technology],st.session_state.tables['tax_baseline'][technology],1,settings)
+        ratio=values['Fixed costs as share of revenue (%)']
+        ratio_text=f'{ratio:.1f}%' if pd.notna(ratio) else 'N/A (no sales revenue)'
+        st.caption(f'Annual non-wage fixed costs as a share of pre-VAT revenue: **{ratio_text}** (default calibration target: {FIXED_COST_TARGETS[company_key]:.0%}).')
+        st.markdown('#### Stage preview')
+        price=values['Selling price per stove (UGX)']
+        change=values['Price change vs baseline (UGX/stove)']
         a,b,c=st.columns(3)
-        a.metric('CIT collected',f'{currency} {display_money(total_cit):,.0f}',help='Total corporate income tax from the selected technology across both active stages.')
-        b.metric('PAYE collected',f'{currency} {display_money(total_paye):,.0f}',help='Total employee income tax from the selected technology across both active stages.')
-        c.metric('Tax relief',f'{currency} {display_money(relief):,.0f}',help='Total baseline minus scenario border charges and output VAT at unchanged company activity. Can be negative.')
+        a.metric('Retail price / stove', f'{currency} {display_money(price):,.0f}')
+        b.metric('Price change vs baseline / stove', f'{currency} {display_money(change):+,.0f}', help='Scenario retail price minus reference retail price, with this stage’s company assumptions.')
+        c.metric('Annual CIT + PAYE / firm', f'{currency} {display_money(values["CIT + PAYE (UGX)"]):,.0f}')
+        show_company_notes()
 
-        fig=go.Figure()
-        fig.add_trace(go.Scatter(x=[settings.start_year-1]+annual['Year'].tolist(),y=[0]+display_money(annual['Cumulative fiscal contribution (UGX)']).tolist(),mode='lines+markers',name='CIT + PAYE − tax relief',line=dict(width=3,color='#087a86'),hovertemplate=money_hover()))
-        fig.add_hline(y=0,line_dash='dash',line_color='#777')
-        # Highlight the first recovery year after the cumulative balance has been negative.
-        recovered = annual[(annual['Cumulative fiscal contribution (UGX)']>=0) &
-                           (annual['Cumulative fiscal contribution (UGX)'].shift(1)<0)]
-        if not recovered.empty:
-            recovery_year = int(recovered.iloc[0]['Year'])
-            recovery_value = float(recovered.iloc[0]['Cumulative fiscal contribution (UGX)'])
-            fig.add_trace(go.Scatter(x=[recovery_year],y=[display_money(recovery_value)],mode='markers+text',
-                                     text=[f'Fiscal recovery: {recovery_year}'],textposition='top left',
-                                     marker=dict(size=12,color='#14803c'),name='Recovery year',hovertemplate=money_hover()))
-        fig.update_layout(height=450,margin=dict(l=10,r=10,t=30,b=10),xaxis_title='Year',yaxis_title=f'Cumulative fiscal contribution ({currency})',yaxis_tickformat=',.0f')
-        st.plotly_chart(fig,use_container_width=True)
-        st.caption('The fiscal recovery point indicates when cumulative CIT and PAYE offset cumulative tax relief under the selected market development and incentive scenario.')
+    with early_tab:
+        edit_stage('company_early', 'tax_early', 'Early-stage', 3, 'Market creation and affordability.')
+        st.caption('Next: configure the mid-stage scenario in step 4.')
+    with mid_tab:
+        edit_stage('company_mid', 'tax_mid', 'Mid-stage', 4, 'Market development and expansion.')
+        st.caption('Next: review comparative prices and fiscal recovery in step 5.')
 
-        st.subheader('Annual revenue and relief')
-        view=st.selectbox('Choose result',['CIT + PAYE','CIT','PAYE','Tax relief','Cumulative fiscal contribution'],help='Choose the measure plotted by year for this technology. Cumulative fiscal contribution sums annual CIT + PAYE minus tax relief from the start year.')
-        columns={'CIT + PAYE':'CIT + PAYE (UGX)','CIT':'CIT (UGX)','PAYE':'PAYE (UGX)','Tax relief':'Tax relief (UGX)','Cumulative fiscal contribution':'Fiscal contribution after relief (UGX)'}
-        chart=details[['Year','Technology',columns[view]]].copy()
-        if view=='Cumulative fiscal contribution':chart[columns[view]]=chart.groupby('Technology')[columns[view]].cumsum()
-        chart[columns[view]]=display_money(chart[columns[view]])
-        chart=chart.rename(columns={columns[view]:display_label(columns[view])})
-        fig2=px.line(chart,x='Year',y=display_label(columns[view]),markers=True)
-        fig2.update_traces(hovertemplate=money_hover())
-        fig2.update_yaxes(tickformat=',.0f')
-        fig2.update_layout(height=410,margin=dict(l=10,r=10,t=20,b=10))
-        st.plotly_chart(fig2,use_container_width=True)
-        summary=details.groupby(['Technology','Stage'],as_index=False)[['CIT (UGX)','PAYE (UGX)','Tax relief (UGX)','Fiscal contribution after relief (UGX)']].sum()
-        monetary_cols=[c for c in summary.columns if c.endswith('(UGX)')]
-        summary[monetary_cols]=display_money(summary[monetary_cols])
-        summary=summary.rename(columns={c:display_label(c) for c in monetary_cols})
-        st.dataframe(summary.style.format({display_label(c):'{:,.0f}' for c in monetary_cols}),hide_index=True,use_container_width=True)
+    with results_tab:
+        st.subheader('5. Results — ' + technology)
+        st.caption('Review affordability per stove and fiscal outcomes for the selected technology. All results reflect the inputs in steps 1–4.')
+        try:
+            annual, details = simulate(st.session_state.tables, settings, technologies=[technology])
+        except (ValueError, OverflowError) as e:
+            st.error(str(e)); st.stop()
+        recovered = annual[(annual['Cumulative fiscal contribution (UGX)']>=0) & (annual['Cumulative fiscal contribution (UGX)'].shift(1)<0)] if not annual.empty else annual
+        early_values = calculate_company(st.session_state.tables['company_early'][technology],st.session_state.tables['tax_early'][technology],st.session_state.tables['tax_baseline'][technology],1,settings)
+        mid_values = calculate_company(st.session_state.tables['company_mid'][technology],st.session_state.tables['tax_mid'][technology],st.session_state.tables['tax_baseline'][technology],1,settings)
+        with st.container(border=True):
+            st.markdown('#### Key results')
+            a,b,c=st.columns(3)
+            for col,label,values,duration in [(a,'Early-stage price / stove',early_values,early_years),(b,'Mid-stage price / stove',mid_values,mid_years)]:
+                base=values['Baseline selling price per stove (UGX)']
+                price=values['Selling price per stove (UGX)']
+                delta=f'{100*(price-base)/base:+.1f}% vs baseline' if base else None
+                col.metric(label,f'{currency} {display_money(price):,.0f}' if duration else 'Not modelled',delta=delta if duration else None,delta_color='inverse',help='Retail price including VAT, per stove. The baseline uses the same company inputs and reference taxes.')
+            if annual.empty:
+                recovery_label='Not modelled'
+            elif not recovered.empty:
+                recovery_label=str(int(recovered.iloc[0]['Year']))
+            elif (annual['Cumulative fiscal contribution (UGX)']>=0).all():
+                recovery_label='No fiscal deficit'
+            else:
+                recovery_label='Not reached'
+            c.metric('Fiscal recovery year',recovery_label,help='First year the cumulative contribution becomes non-negative after a deficit. If no deficit occurs, no recovery period is required.')
+            if not annual.empty:
+                st.caption(f'Simulation period: {int(annual.iloc[0]["Year"])}–{int(annual.iloc[-1]["Year"])} · Cumulative net fiscal contribution: **{currency} {display_money(annual.iloc[-1]["Cumulative fiscal contribution (UGX)"]):,.0f}**')
+        fiscal_tab, price_tab, sensitivity_tab=st.tabs(['Fiscal recovery','Stove prices & company economics','Import duty sensitivity'])
+        with fiscal_tab:
+            if annual.empty:
+                st.info('Set at least one stage to one year in Market setup to see fiscal results.')
+            else:
+                st.markdown('#### Government revenue and fiscal recovery')
+                st.caption('Tax receipts from company income tax (CIT) and employee income tax (PAYE), plus a signed tax-relief measure (baseline minus scenario border levies and VAT, holding company activity constant).')
+                total_cit=annual['CIT (UGX)'].sum();total_paye=annual['PAYE (UGX)'].sum();relief=annual['Tax relief (UGX)'].sum()
+                a,b,c=st.columns(3)
+                a.metric('CIT collected',f'{currency} {display_money(total_cit):,.0f}',help='Total corporate income tax from the selected technology across both active stages.')
+                b.metric('PAYE collected',f'{currency} {display_money(total_paye):,.0f}',help='Total employee income tax from the selected technology across both active stages.')
+                c.metric('Tax relief',f'{currency} {display_money(relief):,.0f}',help='Total baseline minus scenario border charges and output VAT at unchanged company activity. Can be negative.')
+
+                fig=go.Figure()
+                fig.add_trace(go.Scatter(x=[settings.start_year-1]+annual['Year'].tolist(),y=[0]+display_money(annual['Cumulative fiscal contribution (UGX)']).tolist(),mode='lines+markers',name='CIT + PAYE − tax relief',line=dict(width=3,color='#087a86'),hovertemplate=money_hover()))
+                fig.add_hline(y=0,line_dash='dash',line_color='#777')
+                # Highlight the first recovery year after the cumulative balance has been negative.
+                if not recovered.empty:
+                    recovery_year = int(recovered.iloc[0]['Year'])
+                    recovery_value = float(recovered.iloc[0]['Cumulative fiscal contribution (UGX)'])
+                    fig.add_trace(go.Scatter(x=[recovery_year],y=[display_money(recovery_value)],mode='markers+text',
+                                             text=[f'Fiscal recovery: {recovery_year}'],textposition='top left',
+                                             marker=dict(size=12,color='#14803c'),name='Recovery year',hovertemplate=money_hover()))
+                if early_years and mid_years:
+                    boundary=settings.start_year+early_years-0.5
+                    fig.add_vline(x=boundary,line_dash='dot',line_color='#888')
+                    fig.add_annotation(x=boundary,y=1,yref='paper',text='Mid-stage begins',showarrow=False,xanchor='left',yanchor='bottom')
+                fig.update_layout(height=450,margin=dict(l=10,r=10,t=30,b=10),xaxis_title='Year',yaxis_title=f'Cumulative fiscal contribution ({currency})',yaxis_tickformat=',.0f')
+                st.plotly_chart(fig,use_container_width=True)
+                st.caption('The fiscal recovery point indicates when cumulative CIT and PAYE offset cumulative tax relief under the selected market development and incentive scenario.')
+
+                st.subheader('Annual revenue and relief')
+                view=st.selectbox('Choose result',['CIT + PAYE','CIT','PAYE','Tax relief','Cumulative fiscal contribution'],help='Choose the measure plotted by year for this technology. Cumulative fiscal contribution sums annual CIT + PAYE minus tax relief from the start year.')
+                columns={'CIT + PAYE':'CIT + PAYE (UGX)','CIT':'CIT (UGX)','PAYE':'PAYE (UGX)','Tax relief':'Tax relief (UGX)','Cumulative fiscal contribution':'Fiscal contribution after relief (UGX)'}
+                chart=details[['Year','Technology',columns[view]]].copy()
+                if view=='Cumulative fiscal contribution':chart[columns[view]]=chart.groupby('Technology')[columns[view]].cumsum()
+                chart[columns[view]]=display_money(chart[columns[view]])
+                chart=chart.rename(columns={columns[view]:display_label(columns[view])})
+                fig2=px.line(chart,x='Year',y=display_label(columns[view]),markers=True)
+                fig2.update_traces(hovertemplate=money_hover())
+                fig2.update_yaxes(tickformat=',.0f')
+                fig2.update_layout(height=410,margin=dict(l=10,r=10,t=20,b=10))
+                st.plotly_chart(fig2,use_container_width=True)
+                summary=details.groupby(['Technology','Stage'],as_index=False)[['CIT (UGX)','PAYE (UGX)','Tax relief (UGX)','Fiscal contribution after relief (UGX)']].sum()
+                monetary_cols=[c for c in summary.columns if c.endswith('(UGX)')]
+                summary[monetary_cols]=display_money(summary[monetary_cols])
+                summary=summary.rename(columns={c:display_label(c) for c in monetary_cols})
+                st.dataframe(summary.style.format({display_label(c):'{:,.0f}' for c in monetary_cols}),hide_index=True,use_container_width=True)
+
+        with price_tab:
+            st.markdown('#### Representative firm: early and mid-stage comparison')
+            output_rows = {
+                'Import cost incl. taxes (UGX/stove)': 'Import cost incl. taxes (UGX/stove)',
+                'Landed cost excl. recoverable VAT (UGX/stove)': 'Landed cost excl. recoverable VAT (UGX/stove)',
+                'Shipping and distribution (UGX/stove)': 'Shipping and distribution (UGX/stove)',
+                'Retail price before VAT (UGX/stove)': 'Selling price before VAT (UGX)',
+                'Final retail price incl. VAT (UGX/stove)': 'Selling price per stove (UGX)',
+                'Baseline retail price (UGX/stove)': 'Baseline selling price per stove (UGX)',
+                'Price change vs baseline (UGX/stove)': 'Price change vs baseline (UGX/stove)',
+                'Annual fixed costs excl. wages (UGX/firm)': 'Annual fixed costs (UGX)',
+                'Annual sales revenue excl. VAT (UGX/firm)': 'Annual sales revenue (UGX)',
+                'Profit before CIT (UGX/firm)': 'Profit before CIT (UGX)',
+                'PAYE (UGX/firm)': 'PAYE (UGX)',
+                'CIT (UGX/firm)': 'CIT (UGX)',
+            }
+            out={}
+            for stage,key,tax_key in [('Early stage','company_early','tax_early'),('Mid-stage','company_mid','tax_mid')]:
+                vals=calculate_company(st.session_state.tables[key][technology],st.session_state.tables[tax_key][technology],st.session_state.tables['tax_baseline'][technology],1,settings)
+                out[stage]={display_label(label):f'{display_money(vals[source]):,.0f}' for label,source in output_rows.items()}
+                ratio=vals['Fixed costs as share of revenue (%)']
+                out[stage]['Fixed costs as share of pre-VAT revenue (%)']=f'{ratio:.1f}%' if pd.notna(ratio) else 'N/A'
+            st.dataframe(pd.DataFrame(out),use_container_width=True)
+            st.caption('Per representative firm, per year. Retail price includes output VAT; import VAT is assumed recoverable. Distribution is calculated on landed cost excluding recoverable VAT. Baseline uses the same company assumptions, changing only taxes.')
+
+        with sensitivity_tab:
+            st.subheader('Stove price sensitivity to import duty')
+            st.caption('Compare all four duty bands while holding the selected stage’s other tax rates and company assumptions constant. The selected duty band in each scenario drives the fiscal results.')
+            profile=st.selectbox('Tax profile', ['Baseline','Early stage','Mid-stage'],help='Choose which stage’s tax rates and representative firm inputs are used in the four duty sensitivity cases. Baseline uses early-stage company inputs.')
+            selected_tech=technology
+            profile_keys={'Baseline':'tax_baseline','Early stage':'tax_early','Mid-stage':'tax_mid'}
+            profile_tax=st.session_state.tables[profile_keys[profile]][selected_tech]
+            company=st.session_state.tables['company_mid' if profile=='Mid-stage' else 'company_early'][selected_tech]
+            baseline_tax=st.session_state.tables['tax_baseline'][selected_tech]
+            selected_duty=int(profile_tax[TAX_NAMES[0]])
+            labels=[f'{d}% duty'+(' (selected)' if d==selected_duty else '') for d in DUTY_OPTIONS]
+            import_cases=[]; retail_cases=[]
+            for duty_rate in DUTY_OPTIONS:
+                rates=profile_tax.copy()
+                rates[TAX_NAMES[0]]=duty_rate
+                import_cases.append(import_breakdown(100,rates))
+                retail_cases.append(calculate_company(company,rates,baseline_tax,1,settings))
+            colors=['#bdc9d3','#305f83','#e2a84e','#a67b42','#438f83','#ab4b4b']
+            fig_price=go.Figure()
+            for component,color in zip(import_cases[0],colors):
+                vals=[case[component] for case in import_cases]
+                fig_price.add_bar(name=component,x=labels,y=vals,marker_color=color,
+                                  text=[f'{v:.2f}%' if v>=8 else '' for v in vals],textposition='inside',
+                                  hovertemplate='%{y:.2f}% of CIF<extra>%{fullData.name}</extra>')
+            for x,case in zip(labels,import_cases):
+                total=sum(case.values())
+                fig_price.add_annotation(x=x,y=total,text=f'<b>{total:.2f}%</b>',showarrow=False,yshift=12)
+            fig_price.update_layout(barmode='stack',height=420,margin=dict(l=10,r=10,t=35,b=10),
+                                    yaxis=dict(title='Import cost (% of CIF)',ticksuffix='%',range=[0,max(sum(c.values()) for c in import_cases)*1.15]),
+                                    legend=dict(orientation='h',y=-0.19),xaxis_title=None)
+            import_tab,retail_tab=st.tabs(['Import cost breakdown (% of CIF)',f'Final retail price ({currency}/stove)'])
+            with import_tab:
+                st.plotly_chart(fig_price,use_container_width=True)
+                breakdown=pd.DataFrame(import_cases,index=labels).T
+                breakdown.loc['Total import cost']=breakdown.sum()
+                st.dataframe(breakdown.style.format('{:.2f}%'),use_container_width=True)
+            with retail_tab:
+                fig_retail=go.Figure()
+                pretax=[display_money(c['Selling price before VAT (UGX)']) for c in retail_cases]
+                totals=[display_money(c['Selling price per stove (UGX)']) for c in retail_cases]
+                fig_retail.add_bar(x=labels,y=pretax,name='Retail price before VAT',marker_color='#305f83',hovertemplate=money_hover())
+                fig_retail.add_bar(x=labels,y=[t-p for t,p in zip(totals,pretax)],name='Output VAT',marker_color='#438f83',hovertemplate=money_hover())
+                for x,total in zip(labels,totals):
+                    fig_retail.add_annotation(x=x,y=total,text=f'<b>{total:,.0f}</b>',showarrow=False,yshift=12)
+                fig_retail.update_layout(barmode='stack',height=420,margin=dict(l=10,r=10,t=35,b=10),
+                                        yaxis=dict(title=f'{currency} per stove',tickformat=',.0f',range=[0,max(1,max(totals)*1.15)]),legend=dict(orientation='h',y=-0.15))
+                st.plotly_chart(fig_retail,use_container_width=True)
+                st.caption('Retail price includes business costs and target gross profit margin. Import VAT is credited against output VAT; it is not added twice. Baseline profile uses early-stage company inputs.')
+                price_rows=['Selling price before VAT (UGX)','Selling price per stove (UGX)','Baseline selling price per stove (UGX)','Price change vs baseline (UGX/stove)']
+                st.dataframe(display_money(pd.DataFrame(retail_cases,index=labels)[price_rows].T).rename(index=display_label).style.format('{:,.0f}'),use_container_width=True)
 
         with st.expander('Calculation methodology'):
-            st.markdown('**Calculation methodology:** Technology-specific business inputs define representative firms. VAT is assumed recoverable when applied; a 0% scenario removes import and output VAT. Tax relief compares border levies and output VAT at the same activity level. PAYE applies an aggregate effective rate to wages. CIT applies the selected rate to positive modelled profit before tax, without separate statutory adjustments for depreciation or loss carryforwards. Withholding is tracked separately as an advance tax. Fiscal results reflect the selected policy and market development assumptions.')
+            st.markdown('**Calculation methodology:** Technology-specific business inputs define representative firms. VAT is assumed recoverable when applied; a 0% scenario removes import and output VAT. Tax relief compares border levies and output VAT at the same activity level. PAYE applies an aggregate effective rate to wages. CIT applies the selected rate to positive modelled profit before tax, without separate statutory adjustments for depreciation or loss carryforwards. Import withholding is excluded from the scenario inputs and fiscal results because it is a creditable advance payment against income tax rather than an additional final tax liability. Fiscal results reflect the selected policy and market development assumptions.')
 
 
 if __name__ == "__main__":
