@@ -1,4 +1,4 @@
-# Clean Cooking Fiscal Incentives Simulator — Uganda, v12
+# Clean Cooking Fiscal Incentives Simulator — Uganda, v15
 
 ## Run locally
 
@@ -7,9 +7,28 @@ python -m pip install -r requirements.txt
 streamlit run app.py
 ```
 
-Deploy to Streamlit Community Cloud by committing `app.py`, `model.py`, and `requirements.txt` to your repository, and choosing `app.py` as the entry point.
+Deploy to Streamlit Community Cloud by committing `app.py`, `model.py`, `currency.py`, and `requirements.txt` to your repository, and choosing `app.py` as the entry point.
 
-## New in v12
+## New in v15
+
+- Input tooltips include source links and explicit provenance: statutory guidance, benchmark-informed assumptions or editable scenario inputs. A collapsed References and assumptions panel offers the same external links for convenient access.
+- The PAYE tooltip flags that the default monthly wage (UGX 260,000) is below the revised resident monthly chargeable-income threshold of UGX 335,000 effective 1 July 2026. The effective PAYE rates remain scenario inputs, not statutory tax calculations. A positive effective rate may overstate receipts.
+- The gross margin tooltip distinguishes conventional gross margin benchmarks from this model's broader cost base. No model equations or defaults changed.
+
+## Retained from v14
+
+- Default annual fixed non-wage overheads are calibrated independently for each technology and stage to 10% of VAT-exclusive sales revenue in the early stage and 5% in the mid-stage. These are illustrative modelling assumptions informed by [GDC/Hystra (2024), Benchmarking KPIs for Last Mile Distributors, KPI 19](https://www.globaldistributorscollective.org/wp-content/uploads/2024/12/GDC-Benchmarking-Report-V3.pdf#page=57), not observed Uganda-specific non-wage overhead ratios. GDC overheads include salaries; this model accounts for wages separately.
+- Let B be annual costs excluding fixed overhead (landed costs, distribution and wages), m the target margin, and r the overhead share of pre-VAT sales revenue. Default fixed cost F = r × B / (1 − m − r). This solves for the actual target share, accounting for the effect of overhead on price and revenue. Calibration uses default incentive-stage taxes, volumes, wages and exchange rate. Biogas has lower absolute mid-stage overhead at these defaults because its lower target ratio outweighs revenue growth.
+- Absolute overhead budgets remain editable and do not automatically change when tax, volume or other assumptions change. A live ratio is shown in company dynamics and results, with N/A for zero revenue. Reset restores the calibrated defaults. Monetary inputs and outputs continue to support both currencies at zero displayed decimals.
+- Average wages per worker and effective PAYE remain independently editable; the total annual wage bill is no longer displayed in the results table, but remains in the model to calculate costs and PAYE. No wage or other non-overhead defaults were changed.
+
+## Retained from v13
+
+- Working currency dropdown in the left sidebar: UGX (default) or USD. All monetary inputs, tables, metrics and chart axes/hover amounts follow the chosen currency, with zero decimal places. Percentage assumptions and the percentage-of-CIF chart are unchanged.
+- Exchange rate remains editable at a default of 4,330 UGX/USD. CIF and fixed costs retain their internal USD units; wages retain their internal UGX units. Only explicit edits update stored monetary inputs. Merely switching currencies or exchange rates does not overwrite values with rounded equivalents. The fiscal model itself is unchanged.
+- Currency-specific whole-number entry means an explicit edit is stored at the chosen currency's integer precision; unedited inputs and results are calculated at full precision.
+
+## Retained from v12
 
 - Renamed the imported stove/component input to **Imported stoves/part costs - CIF value (UGX/stove)** in the app (stored in USD internally, as before).
 - Replaced the absolute shipping and distribution cost with **Shipping and distribution (% of landed cost)**, editable independently by technology and stage. Landed cost = CIF + customs duty + infrastructure levy + import declaration fee, excluding recoverable import VAT and advance withholding. Shipping is calculated separately under each tax profile, including baseline and duty sensitivity cases. The results table shows net landed cost and calculated shipping per stove.

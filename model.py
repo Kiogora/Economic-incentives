@@ -9,6 +9,7 @@ import pandas as pd
 TECHS = ('Ethanol', 'LPG', 'Electricity', 'Biogas', 'Biomass')
 TAX_NAMES = ('Import duty (%)', 'VAT (%)', 'Infrastructure levy (%)', 'Withholding tax (%)', 'Import declaration fee (%)')
 DUTY_OPTIONS = (0, 10, 25, 35)
+FIXED_COST_TARGETS = {'company_early': 0.10, 'company_mid': 0.05}
 COMPANY_NAMES = ('Imported stoves/part costs - CIF value (USD/stove)', 'Shipping and distribution (% of landed cost)',
                  'Annual fixed costs (USD/firm)',
                  'Annual stove sales (stoves/firm)', 'Total workers (per firm)', 'Gross profit margin (%)',
@@ -35,7 +36,7 @@ def defaults():
     early_co = {
         COMPANY_NAMES[0]:[20,40,45,2035,10],
         COMPANY_NAMES[1]:[round(100*shipping/(cif*1.10),2) for shipping,cif in zip([2,3,4,75,1],[20,40,45,2035,10])],
-        COMPANY_NAMES[2]:[100000,50000,50000,200000,100000],
+        COMPANY_NAMES[2]:[0]*5,
         COMPANY_NAMES[3]:[10000,10000,10000,1000,50000],
         COMPANY_NAMES[4]:[30]*5,
         COMPANY_NAMES[5]:[40]*5,
@@ -43,15 +44,20 @@ def defaults():
         COMPANY_NAMES[7]:[25]*5,
     }
     mid_co = {k:v.copy() for k,v in early_co.items()}
-    mid_co[COMPANY_NAMES[2]]=[200000,100000,500000,1000000,100000]
     mid_co[COMPANY_NAMES[3]]=[12000,30000,15000,800,40000]
     # Demonstration recovery drivers: double mid-stage stove sales and workforce.
     mid_co[COMPANY_NAMES[3]]=[v*2 for v in mid_co[COMPANY_NAMES[3]]]
     mid_co[COMPANY_NAMES[4]]=[100,500,250,100,2000]
     industry={INDUSTRY_NAMES[0]:[10,10,3,5,20], INDUSTRY_NAMES[1]:[10,10,3,5,20],
               INDUSTRY_NAMES[2]:[7]*5,INDUSTRY_NAMES[3]:[3]*5}
-    return dict(tax_baseline=frame(baseline),tax_early=frame(early),tax_mid=frame(mid),
-                company_early=frame(early_co),company_mid=frame(mid_co),industry=frame(industry))
+    tables = dict(tax_baseline=frame(baseline),tax_early=frame(early),tax_mid=frame(mid),
+                  company_early=frame(early_co),company_mid=frame(mid_co),industry=frame(industry))
+    # Calibrate the initial absolute budgets at default activity, tax and FX only.
+    for key, tax_key in [('company_early', 'tax_early'), ('company_mid', 'tax_mid')]:
+        for tech in TECHS:
+            tables[key].at[COMPANY_NAMES[2], tech] = calibrated_fixed_cost_usd(
+                tables[key][tech], tables[tax_key][tech], Settings(), FIXED_COST_TARGETS[key])
+    return tables
 
 
 @dataclass(frozen=True)
@@ -98,6 +104,23 @@ def import_breakdown(cif, tax):
     }
 
 
+def calibrated_fixed_cost_usd(co, tax, settings, target):
+    """Initial fixed non-wage overhead budget for target share of pre-VAT revenue.
+
+    Revenue = (other costs + fixed overhead) / (1 - margin).
+    Solve for fixed overhead, rather than applying the ratio to old revenue.
+    """
+    margin = float(co[COMPANY_NAMES[5]]) / 100
+    if not 0 <= target < 1 - margin:
+        raise ValueError('Overhead target must be below one minus the profit margin.')
+    cif = float(co[COMPANY_NAMES[0]]) * float(co[COMPANY_NAMES[3]]) * settings.fx
+    imp = import_breakdown(cif, tax)
+    landed = sum(imp[k] for k in ('Product value', 'Customs duty', 'Infrastructure levy', 'Import declaration fee'))
+    wages = float(co[COMPANY_NAMES[4]]) * float(co[COMPANY_NAMES[6]])
+    other = landed * (1 + float(co[COMPANY_NAMES[1]]) / 100) + wages
+    return target * other / (1 - margin - target) / settings.fx
+
+
 def calculate_company(co, tax, baseline_tax, firms, settings):
     """Annual technology calculation in UGX; same business inputs in both tax cases.
 
@@ -139,6 +162,7 @@ def calculate_company(co, tax, baseline_tax, firms, settings):
     per_unit=lambda value: value/units if units else 0
     return {
         'Average wages per worker (UGX/year)':average_wage,'Effective PAYE (%)':paye_pct,
+        'Annual fixed costs (UGX)':fixed, 'Fixed costs as share of revenue (%)':100*fixed/sales if sales else float('nan'),
         'Annual stove sales':units,'Annual wages (UGX)':wages,'Annual sales revenue (UGX)':sales,'Workers':workers,'Total company costs (UGX)':total_cost,
         'Selling price per stove (UGX)':per_unit(sales+vat),
         'Selling price before VAT (UGX)':per_unit(sales),
