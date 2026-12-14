@@ -1,71 +1,47 @@
-# Clean Cooking Fiscal Incentives Simulator — simplified edition
+# Clean Cooking Fiscal Incentives Simulator — Uganda, v7
 
-## What changed
-
-- Removed **extra sales with incentives**, **sales without incentives**, **firms without incentives**, **workers without incentives**, **stoves made in Uganda (%)**, **local content (%)**, **extra local sourcing cost (%)**, and **annual stove demand**.
-- Kept **Baseline / Early stage / Mid-stage** tax tabs and **Early stage / Mid-stage** company tabs.
-- Technology columns are **Ethanol, LPG, Electricity, Biogas, Biomass**. Sliders sit within the tables; a phone view shows one technology at a time.
-- Main sidebar controls: **UGX/USD exchange rate, annual wages, CIT, PAYE and first year**.
-- Government **CIT and PAYE are separately reported**. Import taxes and VAT are used to calculate company cost or estimated tax relief, not described as CIT/PAYE.
-
-## How the Excel model is arranged
-
-Source: `260826_Economic_Incentives_Final model_V2.xlsm`.
-
-- **Taxes and levies / Assumptions and variables** hold tax and business inputs.
-- **Early-stage unit effects and firm effects** link stove imports to firm costs, annual sales, wages and taxes.
-- **Mid-stage unit effects and firm effects** describe the next stage of market development.
-- **Industry effects** aggregate firms and duration across technologies.
-
-This app is a **simplified interpretation**, not a complete or independently audited formula-by-formula copy of the workbook. Early/mid stages represent consecutive phases for each technology. Each phase's annual stove sales and staffing are supplied explicitly; the app does not invent additional demand caused by tax relief.
-
-## Calculation flow
-
-1. Imported unit cost × annual stove sales × number of firms.
-2. Add distribution, other costs, fixed company costs, employee wages, import duty and infrastructure levy.
-3. Selling price before VAT = total cost ÷ (1 − target profit margin).
-4. Pre-CIT profit = selling revenue − total company costs; **CIT** = profit × CIT rate.
-5. Wage bill = workers per firm × number of firms × annual wages; **PAYE** = wage bill × effective PAYE rate.
-6. Illustrative tax relief = difference between baseline and incentive duty/levy on import value, plus a simplified gross VAT relief estimate on sales.
-7. Illustrative fiscal contribution = **CIT + PAYE − tax relief**.
-
-**Interpretation:** The fiscal contribution is not a causal comparison of two market outcomes, because no changes in sales or employment are attributed to the incentives. A positive result is not proof that the incentives generated net public revenue. Withholding tax is shown for reference but not counted as additional CIT/PAYE receipts.
-
-## Run
+## Run locally
 
 ```bash
-pip install -r requirements.txt
+python -m pip install -r requirements.txt
 streamlit run app.py
 ```
 
-To deploy, push `app.py`, `model.py`, and `requirements.txt` to GitHub and select the repository in Streamlit Community Cloud.
+Deploy to Streamlit Community Cloud by committing `app.py`, `model.py`, and `requirements.txt` to your repository, and choosing `app.py` as the entry point.
 
-## Verification needed before policy use
+## New in this version
 
-- Compare all tax bases and expense definitions to source workbook.
-- Replace effective PAYE with statutory payroll schedule if precision is required.
-- Apply proper import VAT / domestic VAT recoverability, input credits and refund treatment.
-- Incorporate CIT deductions, losses, depreciation, and withholding tax credit mechanics.
-- Confirm which imported parts costs replace finished stove costs in mid-stage.
+- Duty bands: 0%, 10%, 25%, 35% for each technology in each of the Baseline, Early stage and Mid-stage tax profiles.
+- Switch infrastructure levy (1.5%), import declaration fee (1%) and legacy withholding tax (6%) on/off. VAT slider runs from 0 to 18% in 0.5 percentage-point increments; 0 means off, and 9% retains the original illustrative mid-stage assumption.
+- Interactive stacked chart compares four duty bands on the selected technology and tax profile, with an accompanying exact breakdown table. Second chart shows the resulting final retail price in UGX/stove. The selected duty in the profile is identified on both charts. The other duty bands are sensitivity cases only, not automatically applied to the fiscal model.
+- Company output tables distinguish VAT-inclusive final retail price, pre-VAT retail price, border cost including taxes, and the same-activity baseline retail price. Annual sales revenue remains VAT-exclusive.
+- Effective PAYE slider ranges from 0% to 25% (0.5 percentage-point steps), with 0%, 12.5%, and 25% representing informal, 50% formal wage share, and fully formal scenarios, respectively. It applies to both stages and all technologies; the default remains 25%.
+- All active tax selections and PAYE flow into the calculations and CSV/JSON downloads. Withholding is an exception: shown as an advance-tax item, not a stove-price cost or additional fiscal revenue.
 
-## Version 6 — demonstration of fiscal recovery
+## Tax calculation assumptions
 
-The default **early stage** uses VAT relief (VAT 0% versus baseline 18%). The
-**mid-stage** demonstration increases annual stove sales and staff numbers while
-keeping the profit margin at **40%**. It also assumes a partial return of VAT to
-**9%** (18% no-incentive baseline). That mid-stage tax assumption is a scenario
-choice, not a representation of Uganda's current tax law or a value confirmed
-from the workbook. It is essential to the default crossing: with full VAT relief
-continuing through the mid-stage, merely increasing sales and workers did not
-reverse the cumulative shortfall under this simplified calculation.
+The supplied chart is the basis for the import-cost demonstration, not an independently verified statutory tariff schedule. Let CIF be the imported product cost. Duty, infrastructure levy and import declaration fee are calculated on CIF. Import VAT is the selected rate multiplied by CIF plus the three border charges. With all levies active and VAT at 18%, the reference totals are:
 
-**Driving inputs** are editable in the company tables and left-hand sidebar.
-**Driven outputs** appear immediately below each stage's company table in a
-read-only results table, including annual wages, sale revenue, selling price,
-profit, PAYE and CIT per firm. The industry dashboard then multiplies each
-company's results by the number of firms and years active in that stage.
+| Duty | Import cost (% CIF) |
+| --- | ---: |
+| 0% | 120.95% |
+| 10% | 132.75% |
+| 25% | 150.45% |
+| 35% | 162.25% |
 
-With the included illustrative defaults (not empirical projections), the
-cumulative fiscal-contribution line crosses zero in 2035. This is not a
-causal estimate of fiscal gains attributable to incentives, and does not
-replace a properly specified baseline scenario or a reviewed tax model.
+The retail price includes distribution, other costs, fixed costs, wage bill, non-VAT border charges, the target profit margin and output VAT. Import VAT is assumed fully recoverable, so it is not added to the company cost and then charged a second time. A 0% VAT setting removes both import and output VAT; it does not represent exemption with nonrecoverable input VAT. The same assumptions apply to imported parts in the mid-stage. No special refund timing or other input VAT credits are modelled.
+
+Fiscal relief = baseline border charges and gross output VAT minus scenario border charges and gross output VAT, calculated with the same company inputs and volumes. This signed difference permits higher tax rates to offset reductions. Output VAT represents the total VAT across the modelled import/retail chain, not VAT added to import VAT. The fiscal contribution indicator remains CIT + PAYE minus illustrative tax relief. This is not a causal incremental-revenue comparison against a different no-incentive economy. No additional sales or workers are inferred from policy changes. With the updated default assumptions, the illustrative cumulative balance crosses zero in 2036 rather than the original 2035.
+
+PAYE is an effective rate on the total wage bill, not a statutory tax-bracket calculation. The formal-share labels assume the same 25% effective rate on formal wages, zero on informal wages; a 50% formal headcount share implies 50% formal wage share only if wages are equal. CIT retains the original simplified profit calculation.
+
+## Model scope and verification
+
+Original app is a simplified interpretation of `260826_Economic_Incentives_Final model_V2.xlsm` (not included), covering Ethanol, LPG, Electricity, Biogas and Biomass. Original company, wage, CIT and industry defaults are retained. Baseline duty remains 10%, early-stage duty 10% with other taxes off, mid-stage duty 10% with 9% VAT. The new import declaration fee defaults to 1% in baseline and zero in the incentive stages. The original demonstration assumes increased sales and staffing in the mid-stage; these are user-editable scenario assumptions.
+
+Before official policy use, verify tariff classifications, actual levy bases, VAT exemption/zero-rating and credits, withholding, statutory PAYE, CIT deductions and the source workbook. The revised model has automated tests in `tests/test_model.py`.
+
+```bash
+python -m pip install pytest
+python -m pytest -q
+```

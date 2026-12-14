@@ -7,7 +7,8 @@ from dataclasses import dataclass
 import pandas as pd
 
 TECHS = ('Ethanol', 'LPG', 'Electricity', 'Biogas', 'Biomass')
-TAX_NAMES = ('Import duty (%)', 'VAT (%)', 'Infrastructure levy (%)', 'Withholding tax (%)')
+TAX_NAMES = ('Import duty (%)', 'VAT (%)', 'Infrastructure levy (%)', 'Withholding tax (%)', 'Import declaration fee (%)')
+DUTY_OPTIONS = (0, 10, 25, 35)
 COMPANY_NAMES = ('Imported stove / parts cost (USD/stove)', 'Shipping and distribution (USD/stove)',
                  'Other expenses (USD/stove)', 'Annual fixed costs (USD/firm)',
                  'Annual stove sales (stoves/firm)', 'Direct workers (per firm)',
@@ -22,7 +23,7 @@ def frame(rows):
 
 def defaults():
     baseline = {TAX_NAMES[0]:[10]*5,TAX_NAMES[1]:[18]*5,
-                TAX_NAMES[2]:[1.5]*5,TAX_NAMES[3]:[6]*5}
+                TAX_NAMES[2]:[1.5]*5,TAX_NAMES[3]:[6]*5,TAX_NAMES[4]:[1]*5}
     early = {k:v.copy() for k,v in baseline.items()}
     for k in TAX_NAMES[1:]: early[k]=[0]*5
     mid = {k:v.copy() for k,v in early.items()}
@@ -63,7 +64,7 @@ class Settings:
 
 
 def validate(tables, settings):
-    if settings.fx<=0 or settings.wage_ugx<0 or not 0<=settings.paye_pct<=100 or not 0<=settings.cit_pct<=100:
+    if settings.fx<=0 or settings.wage_ugx<0 or not 0<=settings.paye_pct<=25 or not 0<=settings.cit_pct<=100:
         raise ValueError('Check exchange rate, wages, CIT and PAYE inputs.')
     for k,tab in tables.items():
         if list(tab.columns)!=list(TECHS) or not tab.notna().all().all() or (tab<0).any().any():
@@ -71,6 +72,9 @@ def validate(tables, settings):
         for row in tab.index:
             if '(%)' in row and (tab.loc[row]>100).any():
                 raise ValueError(f'{row} cannot exceed 100%.')
+    for phase in ('tax_baseline','tax_early','tax_mid'):
+        if not tables[phase].loc[TAX_NAMES[0]].isin(DUTY_OPTIONS).all():
+            raise ValueError('Import duty must be 0%, 10%, 25% or 35%.')
     for phase in ('company_early','company_mid'):
         if (tables[phase].loc[COMPANY_NAMES[7]]>=95).any():
             raise ValueError('Profit margin must be below 95%.')
@@ -78,11 +82,28 @@ def validate(tables, settings):
         raise ValueError('Stage duration cannot exceed 40 years.')
 
 
-def calculate_company(co, tax, baseline_tax, firms, settings):
-    """One annual technology calculation, UGX throughout.
+def import_breakdown(cif, tax):
+    """Chart-based import tax assumptions; withholding is not a price cost."""
+    duty = cif * float(tax[TAX_NAMES[0]]) / 100
+    levy = cif * float(tax[TAX_NAMES[2]]) / 100
+    declaration = cif * float(tax[TAX_NAMES[4]]) / 100
+    vat_rate = float(tax[TAX_NAMES[1]]) / 100
+    return {
+        'Product value': cif,
+        'Customs duty': duty,
+        'Infrastructure levy': levy,
+        'Import declaration fee': declaration,
+        'VAT on product value': cif * vat_rate,
+        'VAT on duties and levies': (duty + levy + declaration) * vat_rate,
+    }
 
-    VAT relief is a simple gross proxy on pre-VAT sales; withholdings are displayed
-    but excluded from fiscal contribution to avoid assuming they're additional tax.
+
+def calculate_company(co, tax, baseline_tax, firms, settings):
+    """Annual technology calculation in UGX; same business inputs in both tax cases.
+
+    Import VAT is assumed fully creditable against output VAT when VAT applies.
+    A 0% VAT scenario removes both import and output VAT. This is not an exemption
+    with irrecoverable input VAT. Withholding remains a separate cash-flow item.
     """
     fx=settings.fx
     units=float(co[COMPANY_NAMES[4]])*firms
@@ -92,24 +113,39 @@ def calculate_company(co, tax, baseline_tax, firms, settings):
     fixed=firms*float(co[COMPANY_NAMES[3]])*fx
     workers=firms*(float(co[COMPANY_NAMES[5]])+float(co[COMPANY_NAMES[6]]))
     wages=workers*settings.wage_ugx
-    duty=cif*float(tax[TAX_NAMES[0]])/100
-    levy=cif*float(tax[TAX_NAMES[2]])/100
-    total_cost=cif+shipping+other+fixed+wages+duty+levy
+    operating=shipping+other+fixed+wages
     margin=float(co[COMPANY_NAMES[7]])/100
-    sales=total_cost/(1-margin) if units else 0
+
+    def price_case(rates):
+        imp=import_breakdown(cif,rates)
+        border_nonvat=sum(imp[k] for k in ('Customs duty','Infrastructure levy','Import declaration fee'))
+        import_vat=imp['VAT on product value']+imp['VAT on duties and levies']
+        cost=cif+operating+border_nonvat
+        sales=cost/(1-margin) if units else 0
+        output_vat=sales*float(rates[TAX_NAMES[1]])/100
+        return imp,border_nonvat,import_vat,cost,sales,output_vat
+
+    imp,border_nonvat,import_vat,total_cost,sales,vat=price_case(tax)
+    _,base_border,_,_,base_sales,base_vat=price_case(baseline_tax)
     profit=max(sales-total_cost,0)
     cit=profit*settings.cit_pct/100
     paye=wages*settings.paye_pct/100
-    vat=sales*float(tax[TAX_NAMES[1]])/100
-    tax_relief=max(0,cif*(float(baseline_tax[TAX_NAMES[0]])-float(tax[TAX_NAMES[0]]))/100)
-    tax_relief+=max(0,cif*(float(baseline_tax[TAX_NAMES[2]])-float(tax[TAX_NAMES[2]]))/100)
-    tax_relief+=max(0,sales*(float(baseline_tax[TAX_NAMES[1]])-float(tax[TAX_NAMES[1]]))/100)
+    # Same volumes and inputs: a signed difference permits higher taxes to offset relief.
+    tax_relief=base_border+base_vat-border_nonvat-vat
     withholding=cif*float(tax[TAX_NAMES[3]])/100
+    per_unit=lambda value: value/units if units else 0
     return {
         'Annual stove sales':units,'Annual wages (UGX)':wages,'Annual sales revenue (UGX)':sales,'Workers':workers,'Total company costs (UGX)':total_cost,
-        'Selling price per stove (UGX)':sales/units if units else 0,
+        'Selling price per stove (UGX)':per_unit(sales+vat),
+        'Selling price before VAT (UGX)':per_unit(sales),
+        'Baseline selling price per stove (UGX)':per_unit(base_sales+base_vat),
+        'Price change vs baseline (UGX/stove)':per_unit(sales+vat-base_sales-base_vat),
+        'Import cost incl. taxes (UGX/stove)':per_unit(sum(imp.values())),
         'Profit before CIT (UGX)':profit,'CIT (UGX)':cit,'PAYE (UGX)':paye,
-        'Import duty (UGX)':duty,'Infrastructure levy (UGX)':levy,'VAT (UGX)':vat,
+        'Import duty (UGX)':imp['Customs duty'],'Infrastructure levy (UGX)':imp['Infrastructure levy'],
+        'Import declaration fee (UGX)':imp['Import declaration fee'],
+        'Import VAT (UGX)':import_vat,'VAT (UGX)':vat,
+        'Net domestic VAT after import credit (UGX)':vat-import_vat,
         'Withholding tax (UGX; shown only)':withholding,
         'Tax relief (UGX)':tax_relief,
         'CIT + PAYE (UGX)':cit+paye,
