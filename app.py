@@ -5,6 +5,8 @@ Tax relief is shown separately from CIT and PAYE. Not an audited replica of the 
 """
 from dataclasses import dataclass
 import base64
+import json
+import math
 import pandas as pd
 
 TECHS = ('Ethanol', 'LPG', 'Electricity', 'Biogas', 'Biomass')
@@ -60,7 +62,7 @@ def defaults():
     mid_co[COMPANY_NAMES[3]]=[v*2 for v in mid_co[COMPANY_NAMES[3]]]
     mid_co[COMPANY_NAMES[4]]=[100,500,250,100,2000]
     industry={INDUSTRY_NAMES[0]:[10,10,3,5,20], INDUSTRY_NAMES[1]:[10,10,3,5,20],
-              INDUSTRY_NAMES[2]:[7]*5,INDUSTRY_NAMES[3]:[3]*5}
+              INDUSTRY_NAMES[2]:[7]*5,INDUSTRY_NAMES[3]:[15]*5}
     tables = dict(tax_baseline=frame(baseline),tax_early=frame(early),tax_mid=frame(mid),
                   company_early=frame(early_co),company_mid=frame(mid_co),industry=frame(industry))
     # Calibrate the initial absolute budgets at default activity, tax and FX only.
@@ -250,6 +252,90 @@ def money_label(label, currency):
     return label.replace('UGX', currency).replace('USD', currency)
 
 
+GEEF_FORMAT = 'GEEF clean cooking fiscal scenario'
+GEEF_VERSION = 1
+PROFILES = ('Baseline', 'Early stage', 'Mid-stage')
+
+
+def encode_geef(tables, settings, currency, technology, financing_context, profile='Baseline'):
+    """Save canonical inputs plus a numerical snapshot; no rounding or executable content."""
+    validate(tables, settings)
+    annual, details = simulate(tables, settings, technologies=[technology])
+    snapshot = {
+        'technology': technology,
+        'currency_of_results': 'UGX',
+        'annual': json.loads(annual.to_json(orient='records', double_precision=15)),
+        'details': json.loads(details.to_json(orient='records', double_precision=15)),
+        'per_firm': {stage: json.loads(pd.Series(calculate_company(tables[co][technology], tables[tax][technology], tables['tax_baseline'][technology], 1, settings)).to_json(double_precision=15))
+                     for stage, co, tax in [('Early stage', 'company_early', 'tax_early'), ('Mid-stage', 'company_mid', 'tax_mid')]},
+    }
+    payload = {'format': GEEF_FORMAT, 'schema_version': GEEF_VERSION, 'app_version': 22,
+               'settings': {'fx': settings.fx, 'cit_pct': settings.cit_pct, 'start_year': settings.start_year},
+               'currency': currency, 'technology': technology, 'tax_profile': profile,
+               'tables': {k: tab.to_dict() for k, tab in tables.items()},
+               'financing': {stage: {t: financing_context.get((stage,t), FINANCING_OPTIONS[0]) for t in TECHS}
+                             for stage in ('company_early','company_mid')},
+               'results_snapshot': snapshot}
+    return json.dumps(payload, ensure_ascii=False, allow_nan=False, indent=2).encode('utf-8')
+
+
+def decode_geef(data):
+    """Validate the entire input before replacing any session state. Recompute results."""
+    if len(data) > 5_000_000:
+        raise ValueError('Scenario file is too large (maximum 5 MB).')
+    try:
+        payload = json.loads(data)
+        if not isinstance(payload, dict) or payload.get('format') != GEEF_FORMAT or payload.get('schema_version') != GEEF_VERSION:
+            raise ValueError('Unsupported .geef scenario format or version.')
+        def number(v):
+            if type(v) not in (float,int) or not math.isfinite(v) or v < 0:
+                raise ValueError('Scenario contains an invalid numeric input.')
+            return float(v)
+        general = payload['settings']
+        fx, cit, year = (number(general[k]) for k in ('fx','cit_pct','start_year'))
+        if fx < 1 or not 0 <= cit <= 50 or cit != int(cit) or not 2020 <= year <= 2100 or year != int(year):
+            raise ValueError('General assumptions are outside the supported input ranges.')
+        settings = Settings(fx=fx, cit_pct=cit, start_year=int(year))
+        currency, technology = payload['currency'], payload['technology']
+        profile = payload.get('tax_profile','Baseline')
+        if currency not in ('UGX','USD') or technology not in TECHS or profile not in PROFILES:
+            raise ValueError('Scenario contains an unsupported selection.')
+        template = defaults()
+        source = payload['tables']
+        if set(source) != set(template):
+            raise ValueError('Scenario input tables do not match this application.')
+        tables = {}
+        for key, tab in template.items():
+            cols = source[key]
+            if set(cols) != set(TECHS) or any(set(cols[t]) != set(tab.index) for t in TECHS):
+                raise ValueError('Scenario input rows or technologies do not match this application.')
+            tables[key] = pd.DataFrame({t: [number(cols[t][r]) for r in tab.index] for t in TECHS}, index=tab.index)
+            integer_rows = INDUSTRY_NAMES if key == 'industry' else COMPANY_NAMES[3:5] if key.startswith('company_') else ()
+            for row in integer_rows:
+                if not (tables[key].loc[row] % 1 == 0).all():
+                    raise ValueError('Firm counts, workers, sales and stage durations must be whole numbers.')
+            if key.startswith('tax_'):
+                for row, options in zip(TAX_NAMES, (DUTY_OPTIONS, [i/2 for i in range(37)], (0,1.5), (0,1))):
+                    if not tables[key].loc[row].isin(options).all():
+                        raise ValueError('Scenario contains an unsupported tax rate.')
+            if key.startswith('company_'):
+                if not tables[key].loc[COMPANY_NAMES[7]].isin([i/2 for i in range(51)]).all():
+                    raise ValueError('Scenario contains an unsupported effective PAYE rate.')
+        validate(tables, settings)
+        financing = payload['financing']
+        contexts = {}
+        for stage in ('company_early','company_mid'):
+            for t in TECHS:
+                value = financing[stage][t]
+                if value not in FINANCING_OPTIONS:
+                    raise ValueError('Invalid financing benchmark selection.')
+                contexts[(stage,t)] = value
+        # Stored results are for reference only. Recompute from validated assumptions.
+        return tables, settings, currency, technology, contexts, profile
+    except (KeyError, TypeError, OverflowError, AttributeError, RecursionError) as e:
+        raise ValueError('Invalid or incomplete .geef scenario file.') from e
+
+
 def main():
     import plotly.express as px
     import plotly.graph_objects as go
@@ -277,52 +363,67 @@ def main():
         return text
 
     st.set_page_config(page_title='Economic Impact Assessment Tool',page_icon='🔥',layout='wide',initial_sidebar_state='expanded')
-    st.markdown("""<style>.block-container{padding-top:2rem;max-width:1150px}
+    st.markdown("""<style>.block-container{padding-top:2rem;max-width:1600px}
 [data-testid="stMetric"]{border:1px solid #e1e5ec;border-radius:8px;padding:12px}
 </style>""",unsafe_allow_html=True)
     if 'tables' not in st.session_state: st.session_state.tables=defaults()
     if 'reset_no' not in st.session_state: st.session_state.reset_no=0
     if 'financing_context' not in st.session_state: st.session_state.financing_context={}
-    hero_left, hero_right = st.columns([1, 3])
+    st.title('Economic Impact Assessment of Fiscal Incentives for Clean Cooking Solutions in Uganda')
+    st.caption('Interactive fiscal incentives tool · EED Advisory')
+    hero_left, hero_right = st.columns([1, 5])
     with hero_left:
-        st.image(base64.b64decode(REPORT_COVER_B64), use_container_width=True)
+        st.image(base64.b64decode(REPORT_COVER_B64), width=150)
     with hero_right:
-        st.caption('Draft report subset · Uganda · EED Advisory')
-        st.title('Economic Impact Assessment of Fiscal Incentives for Clean Cooking Solutions in Uganda')
-        st.markdown('**Interactive fiscal incentives tool**')
-        st.markdown('This tool is a focused interactive subset of the draft report **Economic Impact Assessment of Fiscal Incentives for Clean Cooking Solutions in Uganda**. It allows users to test how selected fiscal incentives affect stove prices, company economics and government revenue for individual clean cooking technologies in Uganda.')
-        st.markdown('Configure the reference tax regime and two market development stages, then compare affordability and fiscal recovery for the selected technology.')
-    with st.expander('User guide — how to use this tool', expanded=False):
-        st.markdown("""Select a technology and working currency in the sidebar. Follow the five tabs in order:
+        st.markdown('This interactive tool forms part of the broader economic impact assessment of fiscal incentives for clean cooking solutions in Uganda. Explore stove affordability, company economics and fiscal recovery under alternative tax and market development scenarios.')
+        with st.expander('User guide — how to use this tool', expanded=False):
+            st.markdown("""Select a technology and working currency in the sidebar. Follow the five tabs in order:
 
 1. **Market setup:** set the number of firms, start year and duration of each stage. General settings (exchange rate and CIT) are in the sidebar.
 2. **Baseline tax regime:** define the reference tax rates against which the two incentive stages are assessed.
 3. **Early-stage scenario:** set the incentive tax rates and the economics of a representative early-stage firm.
 4. **Mid-stage scenario:** set the incentive tax rates and representative firm assumptions for the next stage.
-5. **Results:** review the final stove price in each stage, fiscal recovery and supporting calculations. Results update automatically as inputs change.
+5. **Results:** review the full fiscal and price analysis. The live results panel beside the workspace remains visible in every tab and updates automatically as inputs change. The default timeline is 7 early-stage years followed by 15 mid-stage years.
 
-Each input has a **?** help icon with its definition and reference where available. Edits are retained when switching technologies during a session. Monetary values are displayed to zero decimal places. The **Reset all inputs** button restores the defaults across all technologies.
+Each input has a **?** help icon with its definition and reference where available. Edits are retained when switching technologies during a session. Monetary values are displayed to zero decimal places. Use **Save scenario (.geef)** in the sidebar to save your inputs and results, and **Open scenario** to resume later. Opening a file replaces the current scenario across all technologies. The **Reset all inputs** button restores defaults.
 
 **Interpretation:** fiscal contribution = CIT + PAYE − illustrative tax relief. Baseline comparisons hold company activity constant and change only the selected tax rates.""")
-    with st.expander('References and assumptions used in this tool', expanded=False):
-        st.markdown('**Statutory and administrative references** — tariff schedules, tax rates and eligibility provisions.')
-        st.markdown('\n'.join('- ' + REFERENCES[k] for k in ('cet','bands','vat','levies','levies_update','cit','paye','customs')))
-        st.markdown('Import withholding is a creditable advance income tax payment and is outside the scope of the incentive inputs. ' + REFERENCES['wht'])
-        st.markdown('**Business benchmarks** — last-mile distribution and enterprise cost structures.')
-        st.markdown('\n'.join('- ' + REFERENCES[k] for k in ('overhead','margin')))
-        st.markdown('**Scenario assumptions:** CIF values, shipping shares, sales, employment, wages, firm counts and stage durations can be tailored to each technology and market development stage. This tool is a subset of the draft report and is intended for interactive scenario testing. Reference exchange rate: 4,330 UGX/USD (14 December 2026). Effective PAYE represents the share of the aggregate wage bill collected as income tax.')
+        with st.expander('References and assumptions used in this tool', expanded=False):
+            st.markdown('**Statutory and administrative references** — tariff schedules, tax rates and eligibility provisions.')
+            st.markdown('\n'.join('- ' + REFERENCES[k] for k in ('cet','bands','vat','levies','levies_update','cit','paye','customs')))
+            st.markdown('Import withholding is a creditable advance income tax payment and is outside the scope of the incentive inputs. ' + REFERENCES['wht'])
+            st.markdown('**Business benchmarks** — last-mile distribution and enterprise cost structures.')
+            st.markdown('\n'.join('- ' + REFERENCES[k] for k in ('overhead','margin')))
+            st.markdown('**Scenario assumptions:** CIF values, shipping shares, sales, employment, wages, firm counts and stage durations can be tailored to each technology and market development stage. This tool is a subset of the draft report and is intended for interactive scenario testing. Reference exchange rate: 4,330 UGX/USD (14 December 2026). Effective PAYE represents the share of the aggregate wage bill collected as income tax.')
     with st.sidebar:
+        st.header('Scenario file')
+        uploaded = st.file_uploader('Open a saved scenario (.geef)', type=['geef'], key='geef_upload', help='Select a scenario saved by this tool. Opening it replaces the current inputs across all technologies.')
+        if st.button('Open scenario', disabled=uploaded is None, use_container_width=True):
+            try:
+                tables, saved_settings, saved_currency, saved_tech, contexts, saved_profile = decode_geef(uploaded.getvalue())
+            except (ValueError, UnicodeError) as e:
+                st.error(f'Unable to open scenario: {e}')
+            else:
+                st.session_state.tables = tables
+                st.session_state.financing_context = contexts
+                st.session_state.reset_no += 1
+                st.session_state.scenario_defaults = {'currency':saved_currency,'fx':saved_settings.fx,'cit':int(saved_settings.cit_pct),'year':saved_settings.start_year,'technology':saved_tech,'profile':saved_profile}
+                st.success('Scenario opened. Inputs and results have been restored.')
+        seed = st.session_state.get('scenario_defaults', {})
+        save_slot = st.container()
+        st.caption('Save and reopen all technology assumptions and the current results.')
+        st.divider()
         st.header('Analysis scope')
-        technology=st.selectbox('Clean cooking technology',TECHS,key='selected_technology',help='Choose the technology to edit and analyse. Switching preserves each technology’s assumptions and updates all displayed results.')
+        technology=st.selectbox('Clean cooking technology',TECHS,index=TECHS.index(seed.get('technology',TECHS[0])),key=f'technology-{st.session_state.reset_no}',help='Choose the technology to edit and analyse. Switching preserves each technology’s assumptions and updates all displayed results.')
         st.divider()
         st.header('General assumptions')
-        currency=st.selectbox('Working currency', ['UGX','USD'],key=f'currency-{st.session_state.reset_no}',help='Display and enter all monetary amounts in UGX or USD. Switching currencies converts values at the exchange rate below without changing stored assumptions. All monetary amounts are displayed to zero decimal places.')
-        fx=st.number_input('Exchange rate (UGX per USD)',value=Settings().fx,min_value=1.0,step=25.0,key=f'fx-{st.session_state.reset_no}',help=sourced_help('Ugandan shillings per US dollar. Converts monetary inputs and results between USD and UGX. CIF and fixed costs are stored in USD; wages are stored in UGX.', 'Reference exchange rate: 4,330 UGX/USD, 14 December 2026. Editable for alternative exchange-rate scenarios.'))
-        cit=st.selectbox('Corporate income tax (CIT, %)',list(range(51)),index=30,format_func=lambda x:f'{x}%',key=f'cit-{st.session_state.reset_no}',help=sourced_help('Corporate income tax applied to positive modelled profit before CIT. Calculated before separate statutory deductions and loss adjustments.', 'URA publishes a standard company rate of 30%; other selectable rates are policy scenarios.', 'cit'))
-        year=st.number_input('First year',min_value=2020,max_value=2100,value=2027,key=f'year-{st.session_state.reset_no}',help=sourced_help('Calendar year in which the first active stage begins. Stage durations determine the remaining simulation years.', 'Default scenario commencement year: 2027.'))
+        currency=st.selectbox('Working currency', ['UGX','USD'],index=['UGX','USD'].index(seed.get('currency','UGX')),key=f'currency-{st.session_state.reset_no}',help='Display and enter all monetary amounts in UGX or USD. Switching currencies converts values at the exchange rate below without changing stored assumptions. All monetary amounts are displayed to zero decimal places.')
+        fx=st.number_input('Exchange rate (UGX per USD)',value=seed.get('fx',Settings().fx),min_value=1.0,step=25.0,key=f'fx-{st.session_state.reset_no}',help=sourced_help('Ugandan shillings per US dollar. Converts monetary inputs and results between USD and UGX. CIF and fixed costs are stored in USD; wages are stored in UGX.', 'Reference exchange rate: 4,330 UGX/USD, 14 December 2026. Editable for alternative exchange-rate scenarios.'))
+        cit=st.selectbox('Corporate income tax (CIT, %)',list(range(51)),index=seed.get('cit',30),format_func=lambda x:f'{x}%',key=f'cit-{st.session_state.reset_no}',help=sourced_help('Corporate income tax applied to positive modelled profit before CIT. Calculated before separate statutory deductions and loss adjustments.', 'URA publishes a standard company rate of 30%; other selectable rates are policy scenarios.', 'cit'))
+        year=st.number_input('First year',min_value=2020,max_value=2100,value=seed.get('year',2027),key=f'year-{st.session_state.reset_no}',help=sourced_help('Calendar year in which the first active stage begins. Stage durations determine the remaining simulation years.', 'Default scenario commencement year: 2027.'))
         st.divider()
         if st.button('Reset all inputs',use_container_width=True,help='Restore the default assumptions for every technology and the general settings. This discards unsaved edits.'):
-            st.session_state.tables=defaults();st.session_state.financing_context={};st.session_state.reset_no+=1;st.rerun()
+            st.session_state.tables=defaults();st.session_state.financing_context={};st.session_state.scenario_defaults={};st.session_state.reset_no+=1;st.rerun()
         st.caption('General assumptions apply to all technologies. Technology-specific assumptions remain independent.')
     settings=Settings(fx=fx,cit_pct=cit,start_year=int(year))
 
@@ -360,7 +461,7 @@ Each input has a **?** help icon with its definition and reference where availab
         INDUSTRY_NAMES[0]: ('Early-stage market scale assumption.', ()),
         INDUSTRY_NAMES[1]: ('Mid-stage market scale assumption.', ()),
         INDUSTRY_NAMES[2]: ('Default policy scenario: 7 years.', ()),
-        INDUSTRY_NAMES[3]: ('Default policy scenario: 3 years.', ()),
+        INDUSTRY_NAMES[3]: ('Default policy scenario: 15 years.', ()),
         TAX_NAMES[0]: ('EAC CET bands: 0%, 10%, 25% and 35%. The default scenario uses 10%; the applicable tariff depends on HS classification, origin and exemptions.', ('bands','cet')),
         TAX_NAMES[1]: ('URA standard rate: 18%. The early- and mid-stage scenarios use 0% and 9% respectively, with VAT compounding on the selected border charges.', ('vat',)),
         TAX_NAMES[2]: ('General 1.5% rate under the 2025 amendment, subject to exemptions and subsequent amendments. Apply the rate or relief relevant to the appliance scenario.', ('levies','levies_update')),
@@ -424,8 +525,9 @@ Each input has a **?** help icon with its definition and reference where availab
     st.divider()
     st.header(f'{technology} | Scenario workspace')
     st.caption(f'Working currency: {currency} · First year: {settings.start_year} · Corporate income tax: {settings.cit_pct:g}%')
-    st.caption('Steps 1–4: scenario inputs  |  Step 5: comparative results')
-    market_tab, baseline_tab, early_tab, mid_tab, results_tab = st.tabs([
+    st.caption('Steps 1–4: scenario inputs  |  Step 5: detailed results  |  Live results update alongside every step')
+    workspace_col, live_col = st.columns([3, 2])
+    market_tab, baseline_tab, early_tab, mid_tab, results_tab = workspace_col.tabs([
         '1. Market setup', '2. Baseline taxes', '3. Early stage', '4. Mid-stage', '5. Results'])
 
     with market_tab:
@@ -521,16 +623,66 @@ For a {currency} {display_money(312_000_000):,.0f} annual wage bill, 12.5% effec
         edit_stage('company_mid', 'tax_mid', 'Mid-stage', 4, 'Market development and expansion.')
         st.caption('Next: review comparative prices and fiscal recovery in step 5.')
 
+    try:
+        annual, details = simulate(st.session_state.tables, settings, technologies=[technology])
+    except (ValueError, OverflowError) as e:
+        st.error(str(e)); st.stop()
+    recovered = annual[(annual['Cumulative fiscal contribution (UGX)']>=0) & (annual['Cumulative fiscal contribution (UGX)'].shift(1)<0)] if not annual.empty else annual
+    early_values = calculate_company(st.session_state.tables['company_early'][technology],st.session_state.tables['tax_early'][technology],st.session_state.tables['tax_baseline'][technology],1,settings)
+    mid_values = calculate_company(st.session_state.tables['company_mid'][technology],st.session_state.tables['tax_mid'][technology],st.session_state.tables['tax_baseline'][technology],1,settings)
+    if annual.empty:
+        recovery_label='Not modelled'
+    elif not recovered.empty:
+        recovery_label=str(int(recovered.iloc[0]['Year']))
+    elif (annual['Cumulative fiscal contribution (UGX)']>=0).all():
+        recovery_label='No fiscal deficit'
+    else:
+        recovery_label='Not reached'
+
+    def recovery_chart(height=450):
+        fig=go.Figure()
+        fig.add_trace(go.Scatter(x=[settings.start_year-1]+annual['Year'].tolist(),y=[0]+display_money(annual['Cumulative fiscal contribution (UGX)']).tolist(),mode='lines+markers',name='CIT + PAYE − tax relief',line=dict(width=3,color='#087a86'),hovertemplate=money_hover()))
+        fig.add_hline(y=0,line_dash='dash',line_color='#777')
+        # Highlight the first recovery year after the cumulative balance has been negative.
+        if not recovered.empty:
+            recovery_year = int(recovered.iloc[0]['Year'])
+            recovery_value = float(recovered.iloc[0]['Cumulative fiscal contribution (UGX)'])
+            fig.add_trace(go.Scatter(x=[recovery_year],y=[display_money(recovery_value)],mode='markers+text',
+                                     text=[f'Fiscal recovery: {recovery_year}'],textposition='top left',
+                                     marker=dict(size=12,color='#14803c'),name='Recovery year',hovertemplate=money_hover()))
+        if early_years and mid_years:
+            boundary=settings.start_year+early_years-0.5
+            fig.add_vline(x=boundary,line_dash='dot',line_color='#888')
+            fig.add_annotation(x=boundary,y=1,yref='paper',text='Mid-stage begins',showarrow=False,xanchor='left',yanchor='bottom')
+        fig.update_layout(height=height,margin=dict(l=10,r=10,t=30,b=10),xaxis_title='Year',yaxis_title=f'Cumulative fiscal contribution ({currency})' if height >= 400 else f'{currency}',yaxis_tickformat=',.0f')
+        if height < 400:
+            fig.update_layout(showlegend=False, margin=dict(l=5,r=5,t=35,b=5))
+        return fig
+
+    # Populate the right-hand panel after all input widgets have been processed.
+    with live_col:
+        with st.container(border=True):
+            st.subheader('Live results — ' + technology)
+            st.caption('Updates as you edit any of steps 1–4.')
+            for label, values, duration in [('Early-stage price / stove',early_values,early_years),('Mid-stage price / stove',mid_values,mid_years)]:
+                base=values['Baseline selling price per stove (UGX)']
+                price=values['Selling price per stove (UGX)']
+                delta=f'{100*(price-base)/base:+.1f}% vs baseline' if base else None
+                st.metric(label,f'{currency} {display_money(price):,.0f}' if duration else 'Not modelled',delta=delta if duration else None,delta_color='inverse')
+            st.metric('Fiscal recovery year',recovery_label,help='First year cumulative CIT and PAYE offset cumulative tax relief after a deficit.')
+            if annual.empty:
+                st.info('Set at least one stage to one year in Market setup to see fiscal results.')
+            else:
+                st.caption(f'Simulation period: {int(annual.iloc[0]["Year"])}–{int(annual.iloc[-1]["Year"])}')
+                st.metric('Cumulative net fiscal contribution',f'{currency} {display_money(annual.iloc[-1]["Cumulative fiscal contribution (UGX)"]):,.0f}')
+                st.markdown('**Fiscal recovery trajectory**')
+                st.plotly_chart(recovery_chart(330),use_container_width=True,key='live_recovery_chart')
+                st.caption('Cumulative CIT + PAYE minus tax relief. The dotted vertical line marks the start of the mid-stage when both stages are active.')
+            st.caption('Open step 5 for detailed revenue, company economics and import-duty sensitivity.')
+
     with results_tab:
         st.subheader('5. Results — ' + technology)
         st.caption('Review affordability per stove and fiscal outcomes for the selected technology. All results reflect the inputs in steps 1–4.')
-        try:
-            annual, details = simulate(st.session_state.tables, settings, technologies=[technology])
-        except (ValueError, OverflowError) as e:
-            st.error(str(e)); st.stop()
-        recovered = annual[(annual['Cumulative fiscal contribution (UGX)']>=0) & (annual['Cumulative fiscal contribution (UGX)'].shift(1)<0)] if not annual.empty else annual
-        early_values = calculate_company(st.session_state.tables['company_early'][technology],st.session_state.tables['tax_early'][technology],st.session_state.tables['tax_baseline'][technology],1,settings)
-        mid_values = calculate_company(st.session_state.tables['company_mid'][technology],st.session_state.tables['tax_mid'][technology],st.session_state.tables['tax_baseline'][technology],1,settings)
         with st.container(border=True):
             st.markdown('#### Key results')
             a,b,c=st.columns(3)
@@ -539,14 +691,6 @@ For a {currency} {display_money(312_000_000):,.0f} annual wage bill, 12.5% effec
                 price=values['Selling price per stove (UGX)']
                 delta=f'{100*(price-base)/base:+.1f}% vs baseline' if base else None
                 col.metric(label,f'{currency} {display_money(price):,.0f}' if duration else 'Not modelled',delta=delta if duration else None,delta_color='inverse',help='Retail price including VAT, per stove. The baseline uses the same company inputs and reference taxes.')
-            if annual.empty:
-                recovery_label='Not modelled'
-            elif not recovered.empty:
-                recovery_label=str(int(recovered.iloc[0]['Year']))
-            elif (annual['Cumulative fiscal contribution (UGX)']>=0).all():
-                recovery_label='No fiscal deficit'
-            else:
-                recovery_label='Not reached'
             c.metric('Fiscal recovery year',recovery_label,help='First year the cumulative contribution becomes non-negative after a deficit. If no deficit occurs, no recovery period is required.')
             if not annual.empty:
                 st.caption(f'Simulation period: {int(annual.iloc[0]["Year"])}–{int(annual.iloc[-1]["Year"])} · Cumulative net fiscal contribution: **{currency} {display_money(annual.iloc[-1]["Cumulative fiscal contribution (UGX)"]):,.0f}**')
@@ -563,22 +707,7 @@ For a {currency} {display_money(312_000_000):,.0f} annual wage bill, 12.5% effec
                 b.metric('PAYE collected',f'{currency} {display_money(total_paye):,.0f}',help='Total employee income tax from the selected technology across both active stages.')
                 c.metric('Tax relief',f'{currency} {display_money(relief):,.0f}',help='Total baseline minus scenario border charges and output VAT at unchanged company activity. Can be negative.')
 
-                fig=go.Figure()
-                fig.add_trace(go.Scatter(x=[settings.start_year-1]+annual['Year'].tolist(),y=[0]+display_money(annual['Cumulative fiscal contribution (UGX)']).tolist(),mode='lines+markers',name='CIT + PAYE − tax relief',line=dict(width=3,color='#087a86'),hovertemplate=money_hover()))
-                fig.add_hline(y=0,line_dash='dash',line_color='#777')
-                # Highlight the first recovery year after the cumulative balance has been negative.
-                if not recovered.empty:
-                    recovery_year = int(recovered.iloc[0]['Year'])
-                    recovery_value = float(recovered.iloc[0]['Cumulative fiscal contribution (UGX)'])
-                    fig.add_trace(go.Scatter(x=[recovery_year],y=[display_money(recovery_value)],mode='markers+text',
-                                             text=[f'Fiscal recovery: {recovery_year}'],textposition='top left',
-                                             marker=dict(size=12,color='#14803c'),name='Recovery year',hovertemplate=money_hover()))
-                if early_years and mid_years:
-                    boundary=settings.start_year+early_years-0.5
-                    fig.add_vline(x=boundary,line_dash='dot',line_color='#888')
-                    fig.add_annotation(x=boundary,y=1,yref='paper',text='Mid-stage begins',showarrow=False,xanchor='left',yanchor='bottom')
-                fig.update_layout(height=450,margin=dict(l=10,r=10,t=30,b=10),xaxis_title='Year',yaxis_title=f'Cumulative fiscal contribution ({currency})',yaxis_tickformat=',.0f')
-                st.plotly_chart(fig,use_container_width=True)
+                st.plotly_chart(recovery_chart(),use_container_width=True,key='detailed_recovery_chart')
                 st.caption('The fiscal recovery point indicates when cumulative CIT and PAYE offset cumulative tax relief under the selected market development and incentive scenario.')
 
                 st.subheader('Annual revenue and relief')
@@ -627,7 +756,7 @@ For a {currency} {display_money(312_000_000):,.0f} annual wage bill, 12.5% effec
         with sensitivity_tab:
             st.subheader('Stove price sensitivity to import duty')
             st.caption('Compare all four duty bands while holding the selected stage’s other tax rates and company assumptions constant. The selected duty band in each scenario drives the fiscal results.')
-            profile=st.selectbox('Tax profile', ['Baseline','Early stage','Mid-stage'],help='Choose which stage’s tax rates and representative firm inputs are used in the four duty sensitivity cases. Baseline uses early-stage company inputs.')
+            profile=st.selectbox('Tax profile', PROFILES, index=PROFILES.index(seed.get('profile','Baseline')), key=f'profile-{st.session_state.reset_no}',help='Choose which stage’s tax rates and representative firm inputs are used in the four duty sensitivity cases. Baseline uses early-stage company inputs.')
             selected_tech=technology
             profile_keys={'Baseline':'tax_baseline','Early stage':'tax_early','Mid-stage':'tax_mid'}
             profile_tax=st.session_state.tables[profile_keys[profile]][selected_tech]
@@ -677,6 +806,16 @@ For a {currency} {display_money(312_000_000):,.0f} annual wage bill, 12.5% effec
 
         with st.expander('Calculation methodology'):
             st.markdown('**Calculation methodology:** Technology-specific business inputs define representative firms. VAT is assumed recoverable when applied; a 0% scenario removes import and output VAT. Tax relief compares border levies and output VAT at the same activity level. PAYE applies an aggregate effective rate to wages. CIT applies the selected rate to positive modelled profit before tax, without separate statutory adjustments for depreciation or loss carryforwards. Import withholding is excluded from the scenario inputs and fiscal results because it is a creditable advance payment against income tax rather than an additional final tax liability. Fiscal results reflect the selected policy and market development assumptions.')
+
+    with save_slot:
+        try:
+            scenario_bytes = encode_geef(st.session_state.tables, settings, currency, technology, st.session_state.financing_context, profile)
+            st.download_button('Save scenario (.geef)', data=scenario_bytes,
+                               file_name=f'Uganda_clean_cooking_{technology.lower()}_scenario.geef',
+                               mime='application/octet-stream', use_container_width=True,
+                               help='Save editable inputs for all five technologies, general settings, financing selections and a snapshot of the selected technology’s results.')
+        except (ValueError, OverflowError) as e:
+            st.error(f'Unable to save scenario: {e}')
 
 
 if __name__ == "__main__":
