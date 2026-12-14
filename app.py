@@ -1,5 +1,4 @@
 """Single-technology clean cooking fiscal incentives simulator."""
-import json
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
@@ -20,12 +19,12 @@ with st.expander('User guide — how to use this simulator',expanded=True):
 2. **Market assumptions:** enter the number of firms and duration of each stage. In the sidebar, adjust the exchange rate, corporate income tax (CIT) and start year if needed.
 3. **Tax incentives:** set a baseline (reference tax regime), then choose the early- and mid-stage duties, VAT and levies. The baseline is used to calculate price differences and illustrative tax relief at the same level of activity.
 4. **Company dynamics:** enter annual sales, costs, employment, average annual wages and effective PAYE for a representative firm in each stage. The model assumes all firms within that technology and stage have these characteristics.
-5. **Results:** review the per-stove retail price, duty sensitivity, annual tax receipts and cumulative fiscal contribution. Download results or save the inputs as JSON. Charts recalculate automatically as inputs change.
+5. **Results:** review the per-stove retail price, duty sensitivity, annual tax receipts and cumulative fiscal contribution. Charts recalculate automatically as inputs change.
 
 Hover over or tap the **?** beside an input label for its definition, unit and role in the model. Use **Reset all inputs** to restore demonstration defaults for all five technologies.
 
 **Interpretation:** fiscal contribution = CIT + PAYE − illustrative tax relief. This is a scenario indicator, not an estimate of incremental tax revenue caused by incentives. Sales and employment growth are user inputs, not predicted effects of policy.""")
-technology=st.selectbox('Select clean cooking technology',TECHS,key='selected_technology',help='Choose the technology to edit and analyse. Switching preserves each technology’s assumptions and updates all displayed results and result CSVs.')
+technology=st.selectbox('Select clean cooking technology',TECHS,key='selected_technology',help='Choose the technology to edit and analyse. Switching preserves each technology’s assumptions and updates all displayed results.')
 with st.sidebar:
     st.header('General assumptions')
     fx=st.number_input('Exchange rate (UGX per USD)',value=Settings().fx,min_value=1.0,step=25.0,key=f'fx-{st.session_state.reset_no}',help='Ugandan shillings per US dollar. Converts imported product and other USD-denominated company costs into UGX. The supplied default is 4,330; wages are entered directly in UGX.')
@@ -52,11 +51,10 @@ HELP={
     COMPANY_NAMES[2]:'Other variable expenses per stove, excluding separately entered wages, fixed costs, shipping and import charges. Enter UGX.',
     COMPANY_NAMES[3]:'Annual fixed operating costs of one representative firm, excluding wages and per-stove costs entered separately. Enter UGX per firm per year.',
     COMPANY_NAMES[4]:'Number of finished stoves sold by one firm each year. Used to calculate revenue and spread annual fixed costs and wages across stoves. No demand response is inferred.',
-    COMPANY_NAMES[5]:'Number of direct workers employed by one representative firm. Added to other workers to determine the annual wage bill.',
-    COMPANY_NAMES[6]:'Number of additional workers per firm not already counted as direct workers. Both groups use the same average wage and effective PAYE.',
-    COMPANY_NAMES[7]:'Target profit as a percentage of sales revenue before VAT. Price before VAT = modelled total cost ÷ (1 − margin). The cost base includes wages and fixed costs, broader than conventional accounting gross profit.',
-    COMPANY_NAMES[8]:'Average annual gross wage per worker (UGX/year), before PAYE. Applies to direct and other workers in this stage; total wage bill = workers × average wage.',
-    COMPANY_NAMES[9]:'Effective PAYE is the fraction of the total gross wage bill paid to government as employee income tax. Assuming formal wages are taxed at 25% and informal wages at 0%, 0% means fully informal, 12.5% means half the wage bill is formal, and 25% means fully formal. It is not a statutory PAYE bracket.',
+    COMPANY_NAMES[5]:'Combined number of direct and indirect workers per representative firm. Count each worker once; all are included in the modelled wage bill.',
+    COMPANY_NAMES[6]:'Target profit as a percentage of sales revenue before VAT. Price before VAT = modelled total cost ÷ (1 − margin). The cost base includes wages and fixed costs, broader than conventional accounting gross profit.',
+    COMPANY_NAMES[7]:'Average annual gross wage per worker (UGX/year), before PAYE. Applies to all workers in this stage; total wage bill = workers × average wage.',
+    COMPANY_NAMES[8]:'Effective PAYE is the fraction of the total gross wage bill paid to government as employee income tax. Assuming formal wages are taxed at 25% and informal wages at 0%, 0% means fully informal, 12.5% means half the wage bill is formal, and 25% means fully formal. It is not a statutory PAYE bracket.',
 }
 
 def percent_label(v): return f'{v:g}%'
@@ -75,14 +73,14 @@ def edit_input(key,row,host):
     elif row==TAX_NAMES[2]: options=[0.,1.5]
     elif row==TAX_NAMES[3]: options=[0.,6.]
     elif row==TAX_NAMES[4]: options=[0.,1.]
-    elif row==COMPANY_NAMES[9]: options=[i/2 for i in range(51)];fmt=paye_label
+    elif row==COMPANY_NAMES[8]: options=[i/2 for i in range(51)];fmt=paye_label
     elif row in INDUSTRY_NAMES[2:]: options=list(range(41));fmt=lambda x:f'{x} year'+('' if x==1 else 's')
     if options is not None:
         if raw not in options: options=sorted(set(options+[raw]))
         new=host.selectbox(label,options,index=options.index(raw),format_func=fmt,key=widget_key,help=HELP[row])
-    elif row==COMPANY_NAMES[7]:
+    elif row==COMPANY_NAMES[6]:
         new=host.number_input(label,min_value=0.,max_value=94.,value=raw,step=.5,key=widget_key,help=HELP[row])
-    elif row in (*INDUSTRY_NAMES[:2],*COMPANY_NAMES[4:7]):
+    elif row in (*INDUSTRY_NAMES[:2],*COMPANY_NAMES[4:6]):
         new=host.number_input(label,min_value=0,value=int(raw),step=1,key=widget_key,help=HELP[row])
     else:
         new=host.number_input(label,min_value=0.,value=raw*fx if isusd else raw,step=100. if isusd else 120000.,key=widget_key,help=HELP[row],format='%.2f' if isusd else '%.0f')
@@ -132,9 +130,9 @@ For a UGX 312 million annual wage bill, 12.5% effective PAYE yields UGX 39 milli
             st.markdown('**Unit and operating costs**')
             edit_grid(key,COMPANY_NAMES[:4])
             st.markdown('**Sales and employment**')
-            edit_grid(key,COMPANY_NAMES[4:7])
+            edit_grid(key,COMPANY_NAMES[4:6])
             st.markdown('**Wages and profitability**')
-            edit_grid(key,[COMPANY_NAMES[8],COMPANY_NAMES[9],COMPANY_NAMES[7]])
+            edit_grid(key,[COMPANY_NAMES[7],COMPANY_NAMES[8],COMPANY_NAMES[6]])
 
 with results_tab:
     st.subheader(f'{technology} | Results')
@@ -214,8 +212,6 @@ with results_tab:
     except (ValueError,OverflowError) as e:st.error(str(e));st.stop()
     if annual.empty:
         st.info('Set at least one stage to one year for this technology to see fiscal results.')
-        scenario={'settings':settings.__dict__,'tables':{key:tab.to_dict() for key,tab in st.session_state.tables.items()}}
-        st.download_button('Save all inputs JSON',json.dumps(scenario,indent=2).encode(),'clean_cooking_inputs.json',mime='application/json',help='Export all technologies’ assumptions for documentation; no JSON import is implemented.')
         st.stop()
 
     st.subheader('Government revenue and fiscal recovery')
@@ -253,11 +249,5 @@ with results_tab:
     summary=details.groupby(['Technology','Stage'],as_index=False)[['CIT (UGX)','PAYE (UGX)','Tax relief (UGX)','Fiscal contribution after relief (UGX)']].sum()
     st.dataframe(summary.style.format({c:'{:,.0f}' for c in summary.columns if c.endswith('(UGX)')}),hide_index=True,use_container_width=True)
 
-    st.subheader('Download data')
-    a,b,c=st.columns(3)
-    a.download_button('Annual totals CSV',annual.assign(Technology=technology).to_csv(index=False).encode('utf-8-sig'),f'{technology.lower()}_annual_tax_results_ugx.csv',mime='text/csv',use_container_width=True,help='Download annual fiscal totals for the selected technology only.')
-    b.download_button('Detailed results CSV',details.to_csv(index=False).encode('utf-8-sig'),f'{technology.lower()}_detailed_tax_results_ugx.csv',mime='text/csv',use_container_width=True,help='Download annual company and fiscal calculations for the selected technology only.')
-    scenario={'settings':settings.__dict__,'tables':{key:tab.to_dict() for key,tab in st.session_state.tables.items()}}
-    c.download_button('Save all inputs JSON',json.dumps(scenario,indent=2).encode(),'clean_cooking_inputs.json',mime='application/json',use_container_width=True,help='Export general settings and all five technologies’ input assumptions for documentation; no JSON import is implemented.')
     with st.expander('Model limitations and interpretation'):
         st.markdown('**Model limitations:** Imported costs and several company values are starting assumptions adapted from Excel; other costs and rates are illustrative. VAT is assumed fully creditable when applied; a 0% scenario removes both import and output VAT (not an exemption with irrecoverable input VAT). Tax relief is a signed same-activity comparison of border levies and gross output VAT. PAYE is a user-selected effective rate on the wage bill, not a statutory payroll calculation. CIT omits depreciation, tax losses and other statutory adjustments. Withholding tax is not added to PAYE or CIT. Confirm the actual tax law and reconcile the workbook before using these outputs as official fiscal estimates.')

@@ -1,4 +1,4 @@
-# Clean Cooking Fiscal Incentives Simulator — Uganda, v9
+# Clean Cooking Fiscal Incentives Simulator — Uganda, v11
 
 ## Run locally
 
@@ -9,9 +9,17 @@ streamlit run app.py
 
 Deploy to Streamlit Community Cloud by committing `app.py`, `model.py`, and `requirements.txt` to your repository, and choosing `app.py` as the entry point.
 
-## New in v9
+## New in v11
 
-- One top-level technology selector controls all inputs, charts, fiscal results and CSV exports. All five sets of assumptions are kept in session state; changing technology does not reset the previous one. General assumptions remain global. JSON exports include all technologies for documentation (no import function).
+- Combined direct and other workers into one Total workers (per firm) input for each technology and stage. Default headcounts are the sum of the previous two categories; wage, PAYE and fiscal calculations are unchanged at default settings.
+
+## Retained from v10
+
+- Removed the Download data section and all CSV/JSON download buttons, including the zero-duration fallback. Results remain visible in the app.
+
+## Retained from v9
+
+- One top-level technology selector controls all inputs, charts, fiscal results. All five sets of assumptions are kept in session state; changing technology does not reset the previous one. General assumptions remain global.
 - Four workflow tabs: Market assumptions, Tax incentives, Company dynamics and Results. Tax and company inputs are grouped by stage; the introduction provides a step-by-step guide. Every editable variable has a dedicated help tooltip.
 - Tax bands, VAT, levy switches, CIT, effective PAYE, stage durations and chart choices use dropdowns. Numeric fields are used for costs, wages, sales, workers, firm counts, gross profit margin, exchange rate and start year to permit precise entry. No sliders remain.
 - Effective PAYE presets (0%, 12.5%, 25%) are explicitly labelled in the dropdown; all prior half-percentage-point options remain available.
@@ -21,7 +29,7 @@ Deploy to Streamlit Community Cloud by committing `app.py`, `model.py`, and `req
 
 - Default exchange rate: UGX 4,330 per USD (user-supplied; editable).
 - Average wages per worker (UGX/year) and effective PAYE (%) are now driving inputs in each technology’s Early stage and Mid-stage company dynamics tabs, rather than global sidebar inputs. Both stages retain the previous defaults of UGX 3,120,000 and 25%.
-- PAYE help explains the weighted wage-bill approach and includes a numerical example. Technology CSV and scenario JSON include stage-specific assumptions.
+- PAYE help explains the weighted wage-bill approach and includes a numerical example.
 - Profit margin renamed Gross profit margin (%); the existing calculation is unchanged and applies the target margin to the full modelled cost base, including fixed costs and wages (not a strict accounting gross margin).
 
 ## Retained from v7
@@ -31,7 +39,7 @@ Deploy to Streamlit Community Cloud by committing `app.py`, `model.py`, and `req
 - Interactive stacked chart compares four duty bands on the selected technology and tax profile, with an accompanying exact breakdown table. Second chart shows the resulting final retail price in UGX/stove. The selected duty in the profile is identified on both charts. The other duty bands are sensitivity cases only, not automatically applied to the fiscal model.
 - Company output tables distinguish VAT-inclusive final retail price, pre-VAT retail price, border cost including taxes, and the same-activity baseline retail price. Annual sales revenue remains VAT-exclusive.
 - Effective PAYE dropdown ranges from 0% to 25% (0.5 percentage-point steps), with 0%, 12.5%, and 25% representing informal, 50% formal wage share, and fully formal scenarios, respectively. The default remains 25%; in v8 each stage and technology is independently editable.
-- All active tax selections and PAYE flow into the calculations and CSV/JSON downloads. Withholding is an exception: shown as an advance-tax item, not a stove-price cost or additional fiscal revenue.
+- All active tax selections and PAYE flow into the calculations. Withholding is an exception: shown as an advance-tax item, not a stove-price cost or additional fiscal revenue.
 
 ## Tax calculation assumptions
 

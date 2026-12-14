@@ -11,8 +11,7 @@ TAX_NAMES = ('Import duty (%)', 'VAT (%)', 'Infrastructure levy (%)', 'Withholdi
 DUTY_OPTIONS = (0, 10, 25, 35)
 COMPANY_NAMES = ('Imported stove / parts cost (USD/stove)', 'Shipping and distribution (USD/stove)',
                  'Other expenses (USD/stove)', 'Annual fixed costs (USD/firm)',
-                 'Annual stove sales (stoves/firm)', 'Direct workers (per firm)',
-                 'Other workers (per firm)', 'Gross profit margin (%)',
+                 'Annual stove sales (stoves/firm)', 'Total workers (per firm)', 'Gross profit margin (%)',
                  'Average wages per worker (UGX/year)', 'Effective PAYE (%)')
 INDUSTRY_NAMES = ('Number of firms - early stage', 'Number of firms - mid-stage',
                   'Early stage (years)', 'Mid-stage (years)')
@@ -38,19 +37,17 @@ def defaults():
         COMPANY_NAMES[2]:[2,3,4,100,1],
         COMPANY_NAMES[3]:[100000,50000,50000,200000,100000],
         COMPANY_NAMES[4]:[10000,10000,10000,1000,50000],
-        COMPANY_NAMES[5]:[0]*5,
-        COMPANY_NAMES[6]:[30]*5,
-        COMPANY_NAMES[7]:[40]*5,
-        COMPANY_NAMES[8]:[3120000]*5,
-        COMPANY_NAMES[9]:[25]*5,
+        COMPANY_NAMES[5]:[30]*5,
+        COMPANY_NAMES[6]:[40]*5,
+        COMPANY_NAMES[7]:[3120000]*5,
+        COMPANY_NAMES[8]:[25]*5,
     }
     mid_co = {k:v.copy() for k,v in early_co.items()}
     mid_co[COMPANY_NAMES[3]]=[200000,100000,500000,1000000,100000]
     mid_co[COMPANY_NAMES[4]]=[12000,30000,15000,800,40000]
     # Demonstration recovery drivers: double mid-stage stove sales and workforce.
     mid_co[COMPANY_NAMES[4]]=[v*2 for v in mid_co[COMPANY_NAMES[4]]]
-    mid_co[COMPANY_NAMES[5]]=[80,400,200,80,1600]
-    mid_co[COMPANY_NAMES[6]]=[20,100,50,20,400]
+    mid_co[COMPANY_NAMES[5]]=[100,500,250,100,2000]
     industry={INDUSTRY_NAMES[0]:[10,10,3,5,20], INDUSTRY_NAMES[1]:[10,10,3,5,20],
               INDUSTRY_NAMES[2]:[7]*5,INDUSTRY_NAMES[3]:[3]*5}
     return dict(tax_baseline=frame(baseline),tax_early=frame(early),tax_mid=frame(mid),
@@ -77,9 +74,9 @@ def validate(tables, settings):
         if not tables[phase].loc[TAX_NAMES[0]].isin(DUTY_OPTIONS).all():
             raise ValueError('Import duty must be 0%, 10%, 25% or 35%.')
     for phase in ('company_early','company_mid'):
-        if (tables[phase].loc[COMPANY_NAMES[7]]>=95).any():
+        if (tables[phase].loc[COMPANY_NAMES[6]]>=95).any():
             raise ValueError('Gross profit margin must be below 95%.')
-        if (tables[phase].loc[COMPANY_NAMES[9]]>25).any():
+        if (tables[phase].loc[COMPANY_NAMES[8]]>25).any():
             raise ValueError('Effective PAYE must be between 0% and 25%.')
     if (tables['industry'].loc[list(INDUSTRY_NAMES[2:])]>40).any().any():
         raise ValueError('Stage duration cannot exceed 40 years.')
@@ -114,12 +111,12 @@ def calculate_company(co, tax, baseline_tax, firms, settings):
     shipping=units*float(co[COMPANY_NAMES[1]])*fx
     other=units*float(co[COMPANY_NAMES[2]])*fx
     fixed=firms*float(co[COMPANY_NAMES[3]])*fx
-    workers=firms*(float(co[COMPANY_NAMES[5]])+float(co[COMPANY_NAMES[6]]))
-    average_wage=float(co[COMPANY_NAMES[8]])
-    paye_pct=float(co[COMPANY_NAMES[9]])
+    workers=firms*float(co[COMPANY_NAMES[5]])
+    average_wage=float(co[COMPANY_NAMES[7]])
+    paye_pct=float(co[COMPANY_NAMES[8]])
     wages=workers*average_wage
     operating=shipping+other+fixed+wages
-    margin=float(co[COMPANY_NAMES[7]])/100
+    margin=float(co[COMPANY_NAMES[6]])/100
 
     def price_case(rates):
         imp=import_breakdown(cif,rates)
