@@ -371,9 +371,9 @@ def main():
     if 'financing_context' not in st.session_state: st.session_state.financing_context={}
     st.title('Economic Impact Assessment of Fiscal Incentives for Clean Cooking Solutions in Uganda')
     st.caption('Interactive fiscal incentives tool · EED Advisory')
-    hero_left, hero_right = st.columns([1, 5])
+    hero_left, hero_right = st.columns([1, 2])
     with hero_left:
-        st.image(base64.b64decode(REPORT_COVER_B64), width=150)
+        st.image(base64.b64decode(REPORT_COVER_B64), use_container_width=True)
     with hero_right:
         st.markdown('This interactive tool forms part of the broader economic impact assessment of fiscal incentives for clean cooking solutions in Uganda. Explore stove affordability, company economics and fiscal recovery under alternative tax and market development scenarios.')
         with st.expander('User guide — how to use this tool', expanded=False):
