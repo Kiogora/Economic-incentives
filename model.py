@@ -12,7 +12,8 @@ DUTY_OPTIONS = (0, 10, 25, 35)
 COMPANY_NAMES = ('Imported stove / parts cost (USD/stove)', 'Shipping and distribution (USD/stove)',
                  'Other expenses (USD/stove)', 'Annual fixed costs (USD/firm)',
                  'Annual stove sales (stoves/firm)', 'Direct workers (per firm)',
-                 'Other workers (per firm)', 'Profit margin (%)')
+                 'Other workers (per firm)', 'Gross profit margin (%)',
+                 'Average wages per worker (UGX/year)', 'Effective PAYE (%)')
 INDUSTRY_NAMES = ('Number of firms - early stage', 'Number of firms - mid-stage',
                   'Early stage (years)', 'Mid-stage (years)')
 
@@ -40,6 +41,8 @@ def defaults():
         COMPANY_NAMES[5]:[0]*5,
         COMPANY_NAMES[6]:[30]*5,
         COMPANY_NAMES[7]:[40]*5,
+        COMPANY_NAMES[8]:[3120000]*5,
+        COMPANY_NAMES[9]:[25]*5,
     }
     mid_co = {k:v.copy() for k,v in early_co.items()}
     mid_co[COMPANY_NAMES[3]]=[200000,100000,500000,1000000,100000]
@@ -56,16 +59,14 @@ def defaults():
 
 @dataclass(frozen=True)
 class Settings:
-    fx:float=3505.0
-    wage_ugx:float=3120000.0
-    paye_pct:float=25.0
+    fx:float=4330.0
     cit_pct:float=30.0
     start_year:int=2027
 
 
 def validate(tables, settings):
-    if settings.fx<=0 or settings.wage_ugx<0 or not 0<=settings.paye_pct<=25 or not 0<=settings.cit_pct<=100:
-        raise ValueError('Check exchange rate, wages, CIT and PAYE inputs.')
+    if settings.fx<=0 or not 0<=settings.cit_pct<=100:
+        raise ValueError('Check exchange rate and CIT inputs.')
     for k,tab in tables.items():
         if list(tab.columns)!=list(TECHS) or not tab.notna().all().all() or (tab<0).any().any():
             raise ValueError(f'Invalid table: {k}')
@@ -77,7 +78,9 @@ def validate(tables, settings):
             raise ValueError('Import duty must be 0%, 10%, 25% or 35%.')
     for phase in ('company_early','company_mid'):
         if (tables[phase].loc[COMPANY_NAMES[7]]>=95).any():
-            raise ValueError('Profit margin must be below 95%.')
+            raise ValueError('Gross profit margin must be below 95%.')
+        if (tables[phase].loc[COMPANY_NAMES[9]]>25).any():
+            raise ValueError('Effective PAYE must be between 0% and 25%.')
     if (tables['industry'].loc[list(INDUSTRY_NAMES[2:])]>40).any().any():
         raise ValueError('Stage duration cannot exceed 40 years.')
 
@@ -112,7 +115,9 @@ def calculate_company(co, tax, baseline_tax, firms, settings):
     other=units*float(co[COMPANY_NAMES[2]])*fx
     fixed=firms*float(co[COMPANY_NAMES[3]])*fx
     workers=firms*(float(co[COMPANY_NAMES[5]])+float(co[COMPANY_NAMES[6]]))
-    wages=workers*settings.wage_ugx
+    average_wage=float(co[COMPANY_NAMES[8]])
+    paye_pct=float(co[COMPANY_NAMES[9]])
+    wages=workers*average_wage
     operating=shipping+other+fixed+wages
     margin=float(co[COMPANY_NAMES[7]])/100
 
@@ -129,12 +134,13 @@ def calculate_company(co, tax, baseline_tax, firms, settings):
     _,base_border,_,_,base_sales,base_vat=price_case(baseline_tax)
     profit=max(sales-total_cost,0)
     cit=profit*settings.cit_pct/100
-    paye=wages*settings.paye_pct/100
+    paye=wages*paye_pct/100
     # Same volumes and inputs: a signed difference permits higher taxes to offset relief.
     tax_relief=base_border+base_vat-border_nonvat-vat
     withholding=cif*float(tax[TAX_NAMES[3]])/100
     per_unit=lambda value: value/units if units else 0
     return {
+        'Average wages per worker (UGX/year)':average_wage,'Effective PAYE (%)':paye_pct,
         'Annual stove sales':units,'Annual wages (UGX)':wages,'Annual sales revenue (UGX)':sales,'Workers':workers,'Total company costs (UGX)':total_cost,
         'Selling price per stove (UGX)':per_unit(sales+vat),
         'Selling price before VAT (UGX)':per_unit(sales),
@@ -153,13 +159,17 @@ def calculate_company(co, tax, baseline_tax, firms, settings):
     }
 
 
-def simulate(tables, settings):
+def simulate(tables, settings, technologies=None):
+    """Return annual totals and detail for selected technologies (all by default)."""
     validate(tables,settings)
+    selected=tuple(TECHS if technologies is None else technologies)
+    if not selected or len(set(selected)) != len(selected) or any(t not in TECHS for t in selected):
+        raise ValueError('Select one or more distinct supported technologies.')
     records=[]
     industry=tables['industry']
-    years_max=int((industry.loc[INDUSTRY_NAMES[2]]+industry.loc[INDUSTRY_NAMES[3]]).max())
+    years_max=int((industry.loc[INDUSTRY_NAMES[2],list(selected)]+industry.loc[INDUSTRY_NAMES[3],list(selected)]).max())
     for yr in range(years_max):
-        for tech in TECHS:
+        for tech in selected:
             early=int(industry.at[INDUSTRY_NAMES[2],tech]);mid=int(industry.at[INDUSTRY_NAMES[3],tech])
             if yr>=early+mid:continue
             phase='Early stage' if yr<early else 'Mid-stage'
