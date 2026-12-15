@@ -31,6 +31,19 @@ INDUSTRY_NAMES = ('Number of firms - early stage', 'Number of firms - mid-stage'
                   'Early stage (years)', 'Mid-stage (years)')
 
 
+# The market policy stage is distinct from the lifecycle of individual firms.
+DYN_NAMES = ('Firm lifecycle mode','Early gross entry rate (%)','Mid-stage gross entry rate (%)',
+             'Early annual exit rate (%)','Mid-stage annual exit rate (%)','Graduation share of trading firms (%)',
+             'Early setup (years)','Mid-stage setup (years)','Early sales ramp (years)','Mid-stage sales ramp (years)',
+             'Initial selling-year sales (% of target)','Setup overhead (% of target)','Setup workforce (% of target)',
+             'Early mature sales growth (%)','Mid-stage mature sales growth (%)','Incumbent upgrade (years)',
+             'Early minimum annual entrants','Mid-stage minimum annual entrants')
+DYN_DEFAULTS = (1,10,10,8.3,5,70,1,1,3,3,50,50,25,3.5,3.5,3,0,0)
+DYN_INTEGER = (0,6,7,8,9,15,16,17)
+GROWTH_REF = '[GDC (2025), State of the Sector, pp. 27–28](https://www.globaldistributorscollective.org/wp-content/uploads/2025/10/GDC-Full-SoS-Report.pdf#page=27)'
+EXIT_REF = '[McKenzie & Paffhausen (2017), World Bank WPS 8236, abstract and p. 3](https://documents1.worldbank.org/curated/en/215441510078083132/pdf/WPS8236.pdf)'
+UGANDA_REF = '[MIT D-Lab (2017), Scaling Improved Cookstove Companies in Uganda](https://d-lab-dev.mit.edu/resources/publications/report-uganda-scaling-improved-cookstove-companies)'
+
 def frame(rows):
     return pd.DataFrame(rows, index=TECHS).T.astype(float)
 
@@ -64,7 +77,8 @@ def defaults():
     industry={INDUSTRY_NAMES[0]:[10,10,3,5,20], INDUSTRY_NAMES[1]:[10,10,3,5,20],
               INDUSTRY_NAMES[2]:[7]*5,INDUSTRY_NAMES[3]:[15]*5}
     tables = dict(tax_baseline=frame(baseline),tax_early=frame(early),tax_mid=frame(mid),
-                  company_early=frame(early_co),company_mid=frame(mid_co),industry=frame(industry))
+                  company_early=frame(early_co),company_mid=frame(mid_co),industry=frame(industry),
+                  dynamics=frame({k:[v]*5 for k,v in zip(DYN_NAMES,DYN_DEFAULTS)}))
     # Calibrate the initial absolute budgets at default activity, tax and FX only.
     for key, tax_key in [('company_early', 'tax_early'), ('company_mid', 'tax_mid')]:
         for tech in TECHS:
@@ -84,7 +98,7 @@ def validate(tables, settings):
     if settings.fx<=0 or not 0<=settings.cit_pct<=100:
         raise ValueError('Check exchange rate and CIT inputs.')
     for k,tab in tables.items():
-        if list(tab.columns)!=list(TECHS) or not tab.notna().all().all() or (tab<0).any().any():
+        if list(tab.columns)!=list(TECHS) or not tab.notna().all().all() or (tab<0).any().any() or not tab.map(math.isfinite).all().all():
             raise ValueError(f'Invalid table: {k}')
         for row in tab.index:
             if '(%)' in row and (tab.loc[row]>100).any():
@@ -97,6 +111,15 @@ def validate(tables, settings):
             raise ValueError('Gross profit margin must be below 95%.')
         if (tables[phase].loc[COMPANY_NAMES[7]]>25).any():
             raise ValueError('Effective PAYE must be between 0% and 25%.')
+    if 'dynamics' in tables:
+        dyn=tables['dynamics']
+        if list(dyn.index)!=list(DYN_NAMES) or not dyn.loc[DYN_NAMES[0]].isin([0,1]).all():
+            raise ValueError('Invalid lifecycle mode.')
+        for i in DYN_INTEGER:
+            if not (dyn.loc[DYN_NAMES[i]]%1==0).all(): raise ValueError('Lifecycle durations and minimum entries must be integers.')
+        for i in (6,7,8,9,15):
+            if (dyn.loc[DYN_NAMES[i]]>10).any() or (i in (8,9,15) and (dyn.loc[DYN_NAMES[i]]<1).any()):
+                raise ValueError('Setup must be 0–10 years and ramp/upgrade 1–10 years.')
     if (tables['industry'].loc[list(INDUSTRY_NAMES[2:])]>40).any().any():
         raise ValueError('Stage duration cannot exceed 40 years.')
 
@@ -194,7 +217,7 @@ def calculate_company(co, tax, baseline_tax, firms, settings):
     }
 
 
-def simulate(tables, settings, technologies=None):
+def simulate_static(tables, settings, technologies=None):
     """Return annual totals and detail for selected technologies (all by default)."""
     validate(tables,settings)
     selected=tuple(TECHS if technologies is None else technologies)
@@ -221,6 +244,142 @@ def simulate(tables, settings, technologies=None):
              'Tax relief (UGX)','Fiscal contribution after relief (UGX)']].sum()
     annual['Cumulative fiscal contribution (UGX)']=annual['Fiscal contribution after relief (UGX)'].cumsum()
     return annual,details
+
+
+
+
+def lifecycle_profile(target, age, setup, ramp, initial, overhead, staffing, growth):
+    """Annual firm economics for a new entrant, age zero in year of entry."""
+    co=target.copy()
+    if age<setup:
+        util=0.; fixed_scale=overhead; staff_scale=staffing
+    else:
+        selling_age=age-setup
+        util=1. if ramp==1 else initial+(1-initial)*min(1,selling_age/(ramp-1))
+        fixed_scale=overhead+(1-overhead)*util
+        staff_scale=staffing+(1-staffing)*util
+        util*= (1+growth)**max(0,selling_age-(ramp-1))
+    co[COMPANY_NAMES[3]]*=util
+    co[COMPANY_NAMES[2]]*=fixed_scale
+    co[COMPANY_NAMES[4]]*=staff_scale
+    return co
+
+
+def mix_profile(origin,target,share):
+    """Upgrade an incumbent gradually; its wage bill and PAYE liability interpolate separately."""
+    co=origin+(target-origin)*share
+    w0=origin[COMPANY_NAMES[4]]*origin[COMPANY_NAMES[6]]
+    w1=target[COMPANY_NAMES[4]]*target[COMPANY_NAMES[6]]
+    wage=(1-share)*w0+share*w1
+    tax=(1-share)*w0*origin[COMPANY_NAMES[7]]+share*w1*target[COMPANY_NAMES[7]]
+    co[COMPANY_NAMES[6]]=wage/co[COMPANY_NAMES[4]] if co[COMPANY_NAMES[4]] else 0
+    co[COMPANY_NAMES[7]]=tax/wage if wage else 0
+    return co
+
+
+def cohort_results(tables,settings,tech):
+    d=dict(zip(DYN_NAMES,tables['dynamics'][tech])); g=lambda i:float(d[DYN_NAMES[i]])
+    ind=tables['industry'][tech]; early,mid=map(int,ind[list(INDUSTRY_NAMES[2:])]); n=early+mid
+    eco=tables['company_early'][tech]; mco=tables['company_mid'][tech]
+    # Cohort counts are expected firm equivalents, not rounded individual businesses.
+    cohorts=[]; rows=[]
+    if early and ind[INDUSTRY_NAMES[0]]: cohorts.append(dict(count=float(ind[INDUSTRY_NAMES[0]]),kind='existing',born=0))
+    if not early and mid and ind[INDUSTRY_NAMES[1]]: cohorts.append(dict(count=float(ind[INDUSTRY_NAMES[1]]),kind='mid_existing',born=0))
+    def profile(c,y):
+        kind=c['kind']; age=y-c['born']
+        if kind=='existing' or kind=='mid_existing':
+            co=(eco if kind=='existing' else mco).copy()
+            co[COMPANY_NAMES[3]]*=(1+g(13 if kind=='existing' else 14)/100)**age
+            return co,False
+        if kind=='graduate':
+            upgrade=int(g(15)); share=min(1,(age+1)/upgrade)
+            co=mix_profile(c['origin'],mco,share)
+            co[COMPANY_NAMES[3]]*=(1+g(14)/100)**max(0,age+1-upgrade)
+            return co,False
+        ismid=kind=='mid_new'; setup=int(g(7 if ismid else 6)); ramp=int(g(9 if ismid else 8))
+        return lifecycle_profile(mco if ismid else eco,age,setup,ramp,g(10)/100,g(11)/100,g(12)/100,g(14 if ismid else 13)/100),age<setup
+    for y in range(n):
+        midphase=y>=early; graduates=0.
+        opening=sum(c['count'] for c in cohorts)
+        if midphase and y==early and early:
+            # Only trading survivors graduate; the rest continue their original lifecycle.
+            for c in list(cohorts):
+                origin,in_setup=profile(c,y-1)
+                if in_setup or origin[COMPANY_NAMES[3]]<=0: continue
+                graduating=c['count']*g(5)/100
+                if graduating:
+                    c['count']-=graduating; graduates+=graduating
+                    cohorts.append(dict(count=graduating,kind='graduate',born=y,origin=origin))
+        entries=max(g(17 if midphase else 16),opening*g(2 if midphase else 1)/100)
+        if entries: cohorts.append(dict(count=entries,kind='mid_new' if midphase else 'early_new',born=y))
+        tax=tables['tax_mid' if midphase else 'tax_early'][tech]; baseline=tables['tax_baseline'][tech]
+        results=[]; setup_count=0.; exits=0.; small=0.; scaled=0.; new_mid_stock=0.; graduated_stock=0.
+        for c in cohorts:
+            count=c['count']
+            if count<=0:continue
+            co,in_setup=profile(c,y)
+            vals=calculate_company(co,tax,baseline,count,settings)
+            if in_setup:
+                setup_count+=count
+                vals['Profit before CIT (UGX)']=-vals['Total company costs (UGX)']
+            if c['kind'] in ('existing','early_new'): small+=count
+            else: scaled+=count
+            if c['kind']=='mid_new':new_mid_stock+=count
+            if c['kind']=='graduate':graduated_stock+=count
+            results.append(vals)
+            # Exits occur at year end; early-origin small firms keep early risk, even in mid-stage.
+            risk=g(3 if c['kind'] in ('existing','early_new') else 4)/100
+            lost=count*risk; exits+=lost;c['count']-=lost
+        cohorts=[c for c in cohorts if c['count']>0]
+        template=calculate_company(eco,tax,baseline,0,settings)
+        sums={k:sum(r[k] for r in results) for k in template}
+        units=sums['Annual stove sales']; workers=sums['Workers']; wages=sums['Annual wages (UGX)']; sales=sums['Annual sales revenue (UGX)']
+        for k in ('Selling price per stove (UGX)','Selling price before VAT (UGX)','Baseline selling price per stove (UGX)','Price change vs baseline (UGX/stove)','Landed cost excl. recoverable VAT (UGX/stove)','Shipping and distribution (UGX/stove)','Import cost incl. taxes (UGX/stove)'):
+            sums[k]=sum(r[k]*r['Annual stove sales'] for r in results)/units if units else 0.
+        sums['Average wages per worker (UGX/year)']=wages/workers if workers else 0.
+        sums['Effective PAYE (%)']=100*sums['PAYE (UGX)']/wages if wages else 0.
+        sums['Fixed costs as share of revenue (%)']=100*sums['Annual fixed costs (UGX)']/sales if sales else float('nan')
+        rows.append({'Year':settings.start_year+y,'Technology':tech,'Stage':'Mid-stage' if midphase else 'Early stage',
+                     'Number of firms':opening+entries,'Opening firms':opening,'New entrants':entries,'Exits':exits,
+                     'Closing firms':sum(c['count'] for c in cohorts),'Graduating firms':graduates,'Firms in setup':setup_count,
+                     'Trading firms':opening+entries-setup_count,'Early-origin small firms':small,'Mid-stage firms':scaled,
+                     'Graduated incumbents':graduated_stock,'Mid-stage entrant firms':new_mid_stock,'Net firm growth (%)':100*(sum(c['count'] for c in cohorts)-opening)/opening if opening else float('nan'),**sums})
+    return rows
+
+
+def simulate(tables, settings, technologies=None):
+    """Combine annual lifecycle and legacy steady-state scenarios without double counting."""
+    validate(tables,settings)
+    selected=tuple(TECHS if technologies is None else technologies)
+    if not selected or len(set(selected))!=len(selected) or any(t not in TECHS for t in selected):raise ValueError('Select one or more distinct supported technologies.')
+    rows=[]
+    for tech in selected:
+        if 'dynamics' in tables and tables['dynamics'].at[DYN_NAMES[0],tech]:
+            rows.extend(cohort_results(tables,settings,tech))
+        else:
+            _,detail=simulate_static(tables,settings,[tech]); rows.extend(detail.to_dict('records'))
+    details=pd.DataFrame(rows)
+    if details.empty:return pd.DataFrame(),details
+    details=details.sort_values(['Year','Technology'],key=lambda x:x.map({t:i for i,t in enumerate(TECHS)}) if x.name=='Technology' else x).reset_index(drop=True)
+    annual=details.groupby('Year',as_index=False)[['CIT (UGX)','PAYE (UGX)','CIT + PAYE (UGX)','Tax relief (UGX)','Fiscal contribution after relief (UGX)']].sum()
+    annual['Cumulative fiscal contribution (UGX)']=annual['Fiscal contribution after relief (UGX)'].cumsum()
+    return annual,details
+
+
+def transition_sensitivity(tables,settings,tech):
+    """Compare graduation scenarios without changing the active scenario."""
+    rows=[]
+    for label,share in [('Slower graduation',30),('Central graduation',70),('Accelerated graduation',90)]:
+        trial=dict(tables);trial['dynamics']=tables['dynamics'].copy();trial['dynamics'].at[DYN_NAMES[0],tech]=1;trial['dynamics'].at[DYN_NAMES[5],tech]=share
+        a,d=simulate(trial,settings,[tech]); mid=d[d.Stage=='Mid-stage']
+        if a.empty or mid.empty:continue
+        balance=a['Cumulative fiscal contribution (UGX)'];cross=a[(balance>=0)&(balance.shift(1)<0)]
+        rows.append({'Scenario':label,'Graduation share (%)':share,'Graduating firms':mid.iloc[0]['Graduating firms'],
+                     'Small firms continuing':mid.iloc[0]['Opening firms']-mid.iloc[0]['Graduating firms'],
+                     'New mid-stage entrants (total)':mid['New entrants'].sum(),'Closing firms':d.iloc[-1]['Closing firms'],
+                     'Fiscal recovery year':str(int(cross.iloc[0]['Year'])) if not cross.empty else 'No deficit' if (balance>=0).all() else 'Not reached',
+                     'Final cumulative balance (UGX)':balance.iloc[-1]})
+    return pd.DataFrame(rows)
 
 
 # Currency presentation helpers (embedded for standalone deployment).
@@ -253,7 +412,7 @@ def money_label(label, currency):
 
 
 GEEF_FORMAT = 'GEEF clean cooking fiscal scenario'
-GEEF_VERSION = 1
+GEEF_VERSION = 2
 PROFILES = ('Baseline', 'Early stage', 'Mid-stage')
 
 
@@ -269,7 +428,7 @@ def encode_geef(tables, settings, currency, technology, financing_context, profi
         'per_firm': {stage: json.loads(pd.Series(calculate_company(tables[co][technology], tables[tax][technology], tables['tax_baseline'][technology], 1, settings)).to_json(double_precision=15))
                      for stage, co, tax in [('Early stage', 'company_early', 'tax_early'), ('Mid-stage', 'company_mid', 'tax_mid')]},
     }
-    payload = {'format': GEEF_FORMAT, 'schema_version': GEEF_VERSION, 'app_version': 22,
+    payload = {'format': GEEF_FORMAT, 'schema_version': GEEF_VERSION, 'app_version': 24,
                'settings': {'fx': settings.fx, 'cit_pct': settings.cit_pct, 'start_year': settings.start_year},
                'currency': currency, 'technology': technology, 'tax_profile': profile,
                'tables': {k: tab.to_dict() for k, tab in tables.items()},
@@ -285,7 +444,7 @@ def decode_geef(data):
         raise ValueError('Scenario file is too large (maximum 5 MB).')
     try:
         payload = json.loads(data)
-        if not isinstance(payload, dict) or payload.get('format') != GEEF_FORMAT or payload.get('schema_version') != GEEF_VERSION:
+        if not isinstance(payload, dict) or payload.get('format') != GEEF_FORMAT or payload.get('schema_version') not in (1,GEEF_VERSION):
             raise ValueError('Unsupported .geef scenario format or version.')
         def number(v):
             if type(v) not in (float,int) or not math.isfinite(v) or v < 0:
@@ -302,6 +461,8 @@ def decode_geef(data):
             raise ValueError('Scenario contains an unsupported selection.')
         template = defaults()
         source = payload['tables']
+        if payload['schema_version']==1 and 'dynamics' not in source:
+            source=dict(source); legacy=template['dynamics'].copy(); legacy.loc[DYN_NAMES[0]]=0; source['dynamics']=legacy.to_dict()
         if set(source) != set(template):
             raise ValueError('Scenario input tables do not match this application.')
         tables = {}
@@ -367,6 +528,8 @@ def main():
 [data-testid="stMetric"]{border:1px solid #e1e5ec;border-radius:8px;padding:12px}
 </style>""",unsafe_allow_html=True)
     if 'tables' not in st.session_state: st.session_state.tables=defaults()
+    elif 'dynamics' not in st.session_state.tables:
+        legacy=defaults()['dynamics']; legacy.loc[DYN_NAMES[0]]=0; st.session_state.tables['dynamics']=legacy
     if 'reset_no' not in st.session_state: st.session_state.reset_no=0
     if 'financing_context' not in st.session_state: st.session_state.financing_context={}
     st.title('Economic Impact Assessment of Fiscal Incentives for Clean Cooking Solutions in Uganda')
@@ -379,7 +542,7 @@ def main():
         with st.expander('User guide — how to use this tool', expanded=False):
             st.markdown("""Select a technology and working currency in the sidebar. Follow the five tabs in order:
 
-1. **Market setup:** set the number of firms, start year and duration of each stage. General settings (exchange rate and CIT) are in the sidebar.
+1. **Market setup:** set the existing firm count, stage durations, new firm entry, setup, sales growth, exits and graduation into the mid-stage. General settings (exchange rate and CIT) are in the sidebar.
 2. **Baseline tax regime:** define the reference tax rates against which the two incentive stages are assessed.
 3. **Early-stage scenario:** set the incentive tax rates and the economics of a representative early-stage firm.
 4. **Mid-stage scenario:** set the incentive tax rates and representative firm assumptions for the next stage.
@@ -394,6 +557,7 @@ Each input has a **?** help icon with its definition and reference where availab
             st.markdown('Import withholding is a creditable advance income tax payment and is outside the scope of the incentive inputs. ' + REFERENCES['wht'])
             st.markdown('**Business benchmarks** — last-mile distribution and enterprise cost structures.')
             st.markdown('\n'.join('- ' + REFERENCES[k] for k in ('overhead','margin')))
+            st.markdown('**Enterprise growth and survival**\n- '+GROWTH_REF+'\n- '+EXIT_REF+'\n- '+UGANDA_REF)
             st.markdown('**Scenario assumptions:** CIF values, shipping shares, sales, employment, wages, firm counts and stage durations can be tailored to each technology and market development stage. This tool is a subset of the draft report and is intended for interactive scenario testing. Reference exchange rate: 4,330 UGX/USD (14 December 2026). Effective PAYE represents the share of the aggregate wage bill collected as income tax.')
     with st.sidebar:
         st.header('Scenario file')
@@ -437,8 +601,8 @@ Each input has a **?** help icon with its definition and reference where availab
         return f'{currency} %{{y:,.0f}}<extra>%{{fullData.name}}</extra>'
 
     HELP={
-        INDUSTRY_NAMES[0]:'Number of representative firms operating in each early-stage year. Multiplies company-level sales, employment, taxes and relief.',
-        INDUSTRY_NAMES[1]:'Number of representative firms operating in each mid-stage year. Multiplies company-level results; independent of the early-stage count.',
+        INDUSTRY_NAMES[0]:'Existing firms at simulation start in lifecycle mode (enter UNACC count where available); constant-firm mode uses this count every early-stage year.',
+        INDUSTRY_NAMES[1]:'Initial mid-stage incumbents if early-stage duration is zero in lifecycle mode; otherwise the constant annual mid-stage count in legacy mode.',
         INDUSTRY_NAMES[2]:'Number of consecutive years under early-stage assumptions. Select 0 to skip this stage.',
         INDUSTRY_NAMES[3]:'Number of consecutive years following the early stage under mid-stage assumptions. Select 0 to skip this stage.',
         TAX_NAMES[0]:'Customs duty as a percentage of imported product value (CIF). It increases the cost base and the import VAT base. Choose the tariff band applicable to the scenario.',
@@ -452,7 +616,7 @@ Each input has a **?** help icon with its definition and reference where availab
         COMPANY_NAMES[4]:'Combined number of direct and indirect workers per representative firm. Count each worker once; all are included in the modelled wage bill.',
         COMPANY_NAMES[5]:'Target gross profit margin used in the scenario pricing formula: pre-VAT price = total modelled cost ÷ (1 − margin), with wages and fixed overheads included in modelled cost. GDC KPI 5 uses product cost (COGS); select a benchmark-informed target for the pricing scenario.',
         COMPANY_NAMES[6]:'Average annual gross wage per worker, before PAYE, in the selected working currency; internally stored in UGX. Applies to all workers in this stage; total wage bill = workers × average wage.',
-        COMPANY_NAMES[7]:'Effective PAYE is the fraction of the total gross wage bill paid to government as employee income tax. Assuming formal wages are taxed at 25% and informal wages at 0%, 0% means fully informal, 12.5% means half the wage bill is formal, and 25% means fully formal. This is an aggregate wage-bill rate for fiscal scenario analysis.',
+        COMPANY_NAMES[7]:'Effective PAYE is the fraction of the total gross wage bill paid to government as employee income tax. Assuming formal wages are taxed at 25% and informal wages at 0%, 0% means fully informal, 12.5% means half the wage bill is formal, and 25% means fully formal. This is an aggregate wage-bill rate for fiscal scenario analysis. During firm upgrade and across cohorts, PAYE is weighted by the modelled wage bill.',
     }
 
 
@@ -532,18 +696,71 @@ Each input has a **?** help icon with its definition and reference where availab
 
     with market_tab:
         st.subheader('1. Market setup')
-        st.caption('Define the size and timing of the market for the selected technology. Each stage uses its own representative firm assumptions.')
+        st.caption('Define the timing of the policy stages and how firms enter, establish operations, grow and transition between them.')
+        dy=st.session_state.tables['dynamics']
+        def dyn_input(i,host=st):
+            name=DYN_NAMES[i]; raw=float(dy.at[name,technology]); key=f'dyn-{st.session_state.reset_no}-{technology}-{i}'
+            help_text={
+                0:'Cohort mode models new entrants, setup, sales ramp, exits and graduation. Constant-firm mode reproduces the original fixed annual firm counts and volumes.',
+                1:'Gross annual entries as a percentage of opening firms; exits are calculated separately. Editable market development scenario.',
+                2:'Gross annual entries as a percentage of opening firms in the mid-stage. Includes both small and scaled businesses in the reference count.',
+                3:'Annual exit risk for early-origin small firms, including those continuing as small firms in the mid-stage. 8.3% is an annualised scenario informed by the World Bank small-firm evidence. '+EXIT_REF,
+                4:'Annual exit risk for graduated firms and mid-stage entrants. 5% is a scenario reflecting lower long-horizon closure rates discussed by the World Bank. '+EXIT_REF,
+                5:'Share of surviving trading firms that start upgrading at the policy transition. Others continue at early-stage economics under mid-stage taxes. Policy scenario; setup firms do not graduate.',
+                6:'Full years with no stove sales after entry in the early stage. Setup costs and wages still accrue. Adjustable scenario informed by enterprise development pathways. '+UGANDA_REF,
+                7:'Full years with no stove sales for new mid-stage entrants. Existing graduates do not restart from zero. '+UGANDA_REF,
+                8:'Number of selling years from initial sales to target sales for early-stage entrants (1 means full target in first selling year). Scenario assumption.',
+                9:'Number of selling years from initial sales to target sales for mid-stage entrants. Scenario assumption.',
+                10:'First selling year as a share of the representative annual target; increases linearly until the target is reached. A one-year ramp reaches 100% immediately.',
+                11:'Share of target annual fixed overhead paid during setup; rises with utilisation to 100% at target sales.',
+                12:'Share of target staffing during setup; rises with utilisation to 100% at target sales. PAYE is based on actual modelled wages.',
+                13:'Annual stove-volume growth after reaching target sales. GDC reports 7% median revenue growth over 2021–23 (about 3.4% annualised). Volume growth uses this as a scenario proxy at stable prices. '+GROWTH_REF,
+                14:'Annual stove-volume growth after reaching target sales. GDC larger firms recorded 32% median revenue growth over 2021–23 (about 15% annualised). Use 3.5% as central and 15% as accelerated scenario. '+GROWTH_REF,
+                15:'Years to move graduating firms from their last early-stage operating profile to the mid-stage target. Sales, overheads, workers, wages and effective PAYE phase in; mid-stage tax rates apply immediately.',
+                16:'Minimum gross new entrants each early-stage year; useful when starting with zero existing firms. Actual entries are the larger of this minimum and the entry-rate calculation.',
+                17:'Minimum gross new entrants each mid-stage year; useful for markets with no surviving firms.'}[i]
+            if i==0:
+                opts=[0,1]; fmt=lambda x:'Firm entry, setup and growth' if x else 'Constant firms (original approach)'
+            elif i in (6,7,8,9,15):
+                opts=list(range(0 if i in (6,7) else 1,11)); fmt=lambda x:f'{x:g} year'+('' if x==1 else 's')
+            elif i in (16,17):
+                dy.at[name,technology]=host.number_input(name,min_value=0,value=int(raw),step=1,key=key,help=help_text);return
+            else:
+                opts=sorted(set([0,2.5,3.5,5,8.3,10,12.5,15,20,25,30,40,50,60,70,75,80,90,100,raw]));fmt=lambda x:f'{x:g}%'
+                if i==5:
+                    fmt=lambda x:f'{x:g}%'+{30:' — slower graduation',70:' — central scenario',90:' — accelerated graduation'}.get(x,'')
+                elif i in (13,14):
+                    fmt=lambda x:f'{x:g}%'+{0:' — stable volume',3.5:' — benchmark-informed central',15:' — accelerated growth'}.get(x,'')
+                elif i in (1,2):
+                    fmt=lambda x:f'{x:g}%'+{5:' — slower entry',10:' — central scenario',20:' — accelerated entry'}.get(x,'')
+            dy.at[name,technology]=host.selectbox(name,opts,index=opts.index(raw),format_func=fmt,key=key,help=help_text)
+        dyn_input(0)
+        lifecycle=bool(dy.at[DYN_NAMES[0],technology])
         early, mid = st.columns(2)
         with early:
             with st.container(border=True):
                 st.markdown('#### Early stage — market creation')
                 edit_input('industry', INDUSTRY_NAMES[0], st)
                 edit_input('industry', INDUSTRY_NAMES[2], st)
+                if lifecycle:
+                    st.caption('Existing firms at the start of the simulation. Enter the UNACC baseline where available. New entrants undertake setup; gross entry and exit rates determine annual net growth.')
+                    dyn_input(1);dyn_input(3);dyn_input(6);dyn_input(8);dyn_input(13)
         with mid:
             with st.container(border=True):
                 st.markdown('#### Mid-stage — market development')
-                edit_input('industry', INDUSTRY_NAMES[1], st)
+                if not lifecycle or not st.session_state.tables['industry'].at[INDUSTRY_NAMES[2],technology]:
+                    edit_input('industry', INDUSTRY_NAMES[1], st)
                 edit_input('industry', INDUSTRY_NAMES[3], st)
+                if lifecycle:
+                    dyn_input(2);dyn_input(4);dyn_input(7);dyn_input(9);dyn_input(14)
+        if lifecycle:
+            with st.expander('Transition and detailed setup assumptions', expanded=True):
+                st.caption('At the start of the mid-stage, surviving trading firms either graduate to the larger firm profile or continue as smaller firms. New entrants follow their own setup and ramp. Expected counts can be fractional.')
+                a,b=st.columns(2);dyn_input(5,a);dyn_input(15,b)
+                st.markdown('Growth and survival references: '+GROWTH_REF+' · '+EXIT_REF+' · '+UGANDA_REF)
+            with st.expander('Entry and setup details',expanded=False):
+                a,b=st.columns(2);dyn_input(16,a);dyn_input(17,b)
+                dyn_input(10);dyn_input(11);dyn_input(12)
         industry = st.session_state.tables['industry'][technology]
         early_years, mid_years = (int(industry[k]) for k in INDUSTRY_NAMES[2:])
         def period(start, duration):
@@ -583,7 +800,7 @@ For a {currency} {display_money(312_000_000):,.0f} annual wage bill, 12.5% effec
 
     def edit_stage(company_key, tax_key, stage_title, step, purpose):
         st.subheader(f'{step}. {stage_title} scenario')
-        st.caption(purpose + ' All company inputs are annual or per stove, for one representative firm as labelled.')
+        st.caption(purpose + ' All company inputs describe the annual target economics of one established representative firm. In lifecycle mode the model phases in new and upgrading firms against these targets.')
         with st.container(border=True):
             st.markdown('#### A. Fiscal incentives')
             st.caption('Set the taxes and levies applicable in this stage. Select zero to remove a tax.')
@@ -607,7 +824,7 @@ For a {currency} {display_money(312_000_000):,.0f} annual wage bill, 12.5% effec
         ratio=values['Fixed costs as share of revenue (%)']
         ratio_text=f'{ratio:.1f}%' if pd.notna(ratio) else 'N/A (no sales revenue)'
         st.caption(f'Annual non-wage fixed costs as a share of pre-VAT revenue: **{ratio_text}** (default calibration target: {FIXED_COST_TARGETS[company_key]:.0%}).')
-        st.markdown('#### Stage preview')
+        st.markdown('#### Established firm preview')
         price=values['Selling price per stove (UGX)']
         change=values['Price change vs baseline (UGX/stove)']
         a,b,c=st.columns(3)
@@ -663,7 +880,7 @@ For a {currency} {display_money(312_000_000):,.0f} annual wage bill, 12.5% effec
     with live_col:
         with st.container(border=True):
             st.subheader('Live results — ' + technology)
-            st.caption('Updates as you edit any of steps 1–4.')
+            st.caption('Updates as you edit any of steps 1–4. Price metrics refer to established representative firms; fiscal results include entry, setup and growth when selected.')
             for label, values, duration in [('Early-stage price / stove',early_values,early_years),('Mid-stage price / stove',mid_values,mid_years)]:
                 base=values['Baseline selling price per stove (UGX)']
                 price=values['Selling price per stove (UGX)']
@@ -678,6 +895,11 @@ For a {currency} {display_money(312_000_000):,.0f} annual wage bill, 12.5% effec
                 st.markdown('**Fiscal recovery trajectory**')
                 st.plotly_chart(recovery_chart(330),use_container_width=True,key='live_recovery_chart')
                 st.caption('Cumulative CIT + PAYE minus tax relief. The dotted vertical line marks the start of the mid-stage when both stages are active.')
+            if not annual.empty and lifecycle:
+                end=details.iloc[-1]
+                st.metric('Firms at end of simulation',f'{end["Closing firms"]:,.1f}')
+                st.metric('Annual stove sales in final year',f'{end["Annual stove sales"]:,.0f}')
+                st.caption('Firm counts are expected firm equivalents. See Firm entry and transition in step 5.')
             st.caption('Open step 5 for detailed revenue, company economics and import-duty sensitivity.')
 
     with results_tab:
@@ -694,7 +916,7 @@ For a {currency} {display_money(312_000_000):,.0f} annual wage bill, 12.5% effec
             c.metric('Fiscal recovery year',recovery_label,help='First year the cumulative contribution becomes non-negative after a deficit. If no deficit occurs, no recovery period is required.')
             if not annual.empty:
                 st.caption(f'Simulation period: {int(annual.iloc[0]["Year"])}–{int(annual.iloc[-1]["Year"])} · Cumulative net fiscal contribution: **{currency} {display_money(annual.iloc[-1]["Cumulative fiscal contribution (UGX)"]):,.0f}**')
-        fiscal_tab, price_tab, sensitivity_tab=st.tabs(['Fiscal recovery','Stove prices & company economics','Import duty sensitivity'])
+        fiscal_tab, price_tab, sensitivity_tab, lifecycle_tab=st.tabs(['Fiscal recovery','Stove prices & company economics','Import duty sensitivity','Firm entry and transition'])
         with fiscal_tab:
             if annual.empty:
                 st.info('Set at least one stage to one year in Market setup to see fiscal results.')
@@ -804,8 +1026,44 @@ For a {currency} {display_money(312_000_000):,.0f} annual wage bill, 12.5% effec
                 price_rows=['Selling price before VAT (UGX)','Selling price per stove (UGX)','Baseline selling price per stove (UGX)','Price change vs baseline (UGX/stove)']
                 st.dataframe(display_money(pd.DataFrame(retail_cases,index=labels)[price_rows].T).rename(index=display_label).style.format('{:,.0f}'),use_container_width=True)
 
+        with lifecycle_tab:
+            st.subheader('Firm entry, establishment and transition')
+            if not lifecycle or annual.empty:
+                st.info('Select Firm entry, setup and growth in Market setup and set a non-zero stage duration to see the lifecycle results.')
+            else:
+                transition=details.loc[details['Stage']=='Mid-stage']
+                if not transition.empty and early_years:
+                    t=transition.iloc[0];a,b,c=st.columns(3)
+                    a.metric('Graduating incumbents',f'{t["Graduating firms"]:,.1f}')
+                    b.metric('Small firms continuing',f'{t["Opening firms"]-t["Graduating firms"]:,.1f}')
+                    c.metric('New entrants in first mid-stage year',f'{t["New entrants"]:,.1f}')
+                st.caption('Setup and trading firms are counted before year-end exits. The closing stock becomes next year’s opening stock; graduation reclassifies firms without increasing their number.')
+                fig=go.Figure()
+                for col,color in [('Trading firms','#305f83'),('Firms in setup','#e2a84e')]:
+                    fig.add_bar(x=details['Year'],y=details[col],name=col,marker_color=color)
+                fig.add_scatter(x=details['Year'],y=details['Closing firms'],name='Closing firm stock',mode='lines+markers',line=dict(color='#087a86'))
+                fig.update_layout(barmode='stack',height=340,margin=dict(l=10,r=10,t=15,b=10),yaxis_title='Expected firms',xaxis_title='Year')
+                st.plotly_chart(fig,use_container_width=True,key='firm_lifecycle')
+                chart=details[['Year','Annual stove sales','Graduated incumbents','Mid-stage entrant firms','Early-origin small firms']].copy()
+                fig=px.line(chart,x='Year',y='Annual stove sales',markers=True);fig.update_layout(height=300,margin=dict(l=10,r=10,t=15,b=10),yaxis_tickformat=',.0f')
+                st.plotly_chart(fig,use_container_width=True,key='sales_lifecycle')
+                cols=['Year','Stage','Opening firms','New entrants','Graduating firms','Firms in setup','Trading firms','Early-origin small firms','Graduated incumbents','Mid-stage entrant firms','Exits','Closing firms','Net firm growth (%)','Annual stove sales','Workers','Effective PAYE (%)','Selling price per stove (UGX)']
+                flow=details[cols].copy();flow['Selling price per stove (UGX)']=display_money(flow['Selling price per stove (UGX)']).where(flow['Annual stove sales']>0)
+                flow=flow.rename(columns={'Selling price per stove (UGX)':f'Average retail price ({currency}/stove)'})
+                formats={k:'{:,.1f}' for k in cols[2:-1]};formats['Annual stove sales']='{:,.0f}';formats[f'Average retail price ({currency}/stove)']='{:,.0f}'
+                st.dataframe(flow.style.format(formats,na_rep='—'),hide_index=True,use_container_width=True)
+                st.caption('Annual market prices are sales-weighted across trading cohorts. PAYE is wage-bill-weighted. Growth after maturity increases volumes at the selected annual rate while target staffing and fixed overheads stay constant. No demand cap is applied; choose growth assumptions consistent with the addressable market.')
+                if early_years and mid_years:
+                    with st.expander('Compare transition scenarios (30%, 70%, 90% graduation)'):
+                        run=st.selectbox('Transition sensitivity',['Off','Compare scenarios'],help='Compare alternative graduation shares without overwriting the active scenario. All other assumptions remain fixed.')
+                        if run=='Compare scenarios':
+                            comparison=transition_sensitivity(st.session_state.tables,settings,technology)
+                            comparison['Final cumulative balance (UGX)']=display_money(comparison['Final cumulative balance (UGX)'])
+                            comparison=comparison.rename(columns={'Final cumulative balance (UGX)':f'Final cumulative balance ({currency})'})
+                            st.dataframe(comparison.style.format({**{k:'{:,.1f}' for k in ['Graduating firms','Small firms continuing','New mid-stage entrants (total)','Closing firms']},f'Final cumulative balance ({currency})':'{:,.0f}'}),hide_index=True,use_container_width=True)
+                            st.caption('Illustrative graduation scenarios, not predicted transition rates. Gross entry and exit rates and company targets remain as selected in the active scenario.')
         with st.expander('Calculation methodology'):
-            st.markdown('**Calculation methodology:** Technology-specific business inputs define representative firms. VAT is assumed recoverable when applied; a 0% scenario removes import and output VAT. Tax relief compares border levies and output VAT at the same activity level. PAYE applies an aggregate effective rate to wages. CIT applies the selected rate to positive modelled profit before tax, without separate statutory adjustments for depreciation or loss carryforwards. Import withholding is excluded from the scenario inputs and fiscal results because it is a creditable advance payment against income tax rather than an additional final tax liability. Fiscal results reflect the selected policy and market development assumptions.')
+            st.markdown('**Calculation methodology:** Technology-specific business inputs define established firm targets. Lifecycle mode applies gross entry rates to opening stocks, tracks setup and sales ramp by cohort, phases in graduated incumbents and deducts expected exits at year-end. During setup, firms incur selected overhead and staffing shares, generate no stove sales and pay no CIT; any PAYE on wages still applies. Setup losses are not carried forward. Smaller firms continuing into the mid-stage retain their early business profile under mid-stage taxes. Baseline comparisons use identical firm trajectories and activity, changing only tax rates. VAT is assumed recoverable when applied; a 0% scenario removes import and output VAT. Tax relief compares border levies and output VAT at the same activity level. PAYE applies an aggregate effective rate to wages. CIT applies the selected rate to positive modelled profit before tax, without separate statutory adjustments for depreciation or loss carryforwards. Import withholding is excluded from the scenario inputs and fiscal results because it is a creditable advance payment against income tax rather than an additional final tax liability. Fiscal results reflect the selected policy and market development assumptions.')
 
     with save_slot:
         try:
